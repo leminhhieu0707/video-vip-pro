@@ -32,6 +32,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import FFMPEG  # noqa: E402
+import fx_check  # noqa: E402  variety log + boring check
 
 # ------------------------------------------------------------------ industries
 INDUSTRY = {  # style, effects per 30 s, theme fallback, relight preset, keywords that reveal it
@@ -75,6 +76,19 @@ INTENTS = {  # matched on lowercase text WITH accents (proofread transcripts); k
     "intro": r"(?<!\w)(xin chào|chào các|mình là|em là|tôi là|anh là)(?!\w)",
     "joke": r"(?<!\w)(haha|hihi|đùa thôi|cà khịa|trời đất)(?!\w)",
     "process": r"(?<!\w)(bước|quy trình|lộ trình|giai đoạn|từ khâu|đồng hành từ|từ bước)(?!\w)",
+    # 30/11/2026: wider intents so the ~40 stored effects get picked automatically (not only sales words)
+    "warning": r"(?<!\w)(cảnh báo|cẩn thận|coi chừng|sai lầm|đừng bao giờ|tuyệt đối không|lừa đảo|bị lừa|rủi ro|nguy hiểm|mất tiền|hỏng|vỡ|lỗi)(?!\w)",
+    "reveal": r"(?<!\w)(bí mật|sự thật|tiết lộ|ít ai biết|ít người biết|thật ra|hoá ra|hóa ra|bí quyết|lý do thật)(?!\w)",
+    "percent": r"\d+(?:[.,]\d+)?\s*(?:%|phần trăm)",
+    "data": r"(?<!\w)(gấp \d+ lần|tăng \d+|giảm \d+|lượt xem|doanh số|số liệu|thống kê|tăng trưởng)(?!\w)",
+    "social": r"(?<!\w)(khách khen|khách nói|khách hỏi|feedback|phản hồi|đánh giá|review|nhiều người hỏi|nhiều bạn hỏi|ai cũng hỏi|hay hỏi|inbox hỏi)(?!\w)",
+    "deadline": r"(?<!\w)(duy nhất|chỉ hôm nay|hôm nay thôi|hết hạn|nhanh tay|số lượng có hạn|cuối tuần này|chỉ còn \d+ (?:ngày|suất|máy|chỗ|căn|lô|giờ))(?!\w)",
+    "gone": r"(?<!\w)(hết hàng|hết sạch|cháy hàng|biến mất|bay màu|không còn nữa|mất hết|bốc hơi)(?!\w)",
+    "call": r"(?<!\w)(gọi điện|hotline|zalo|alo|gọi cho)(?!\w)",
+    "feel": r"(?<!\w)(buồn|tiếc|khóc|thất vọng|áp lực|mệt mỏi|tủi thân|lo lắng|cô đơn|hạnh phúc|xúc động|tự hào|biết ơn)(?!\w)",
+    "key": r"(?<!\w)(quan trọng|lưu ý|chú ý|nhớ kỹ|mấu chốt|điểm chính|cốt lõi)(?!\w)",
+    "self": r"(?<!\w)((?:mình|tôi|em|anh|chị) (?:của )?(?:ngày xưa|hồi trước|trước đây|\d+ năm trước))(?!\w)",
+    "search": r"(?<!\w)(tìm kiếm|search|google|lên mạng tìm|tra cứu|gõ chữ|gõ vào)(?!\w)",
 }
 PRICE_RE = re.compile(r"(\d{1,3}(?:[.,]\d{3})+)\s*(đ|đồng|vnđ|k)?|(\d+(?:[.,]\d+)?)\s*(triệu|tr|củ|nghìn|ngàn|k|tỷ)\b(\s*\d{1,3})?", re.I)
 YEAR_RE = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
@@ -256,10 +270,18 @@ def read(sent: dict, n_total: int) -> dict:
             short_items = steps
     if len(short_items) >= 3:  # "số chạy, đóng dấu, kính vỡ": a spoken list even without a list word
         tags.add("list")
-    energy = len(tags & {"shock", "price", "discount", "question", "quality"}) + (1 if "!" in t else 0)
+    energy = len(tags & {"shock", "price", "discount", "question", "quality", "warning", "reveal", "gone"}) + (1 if "!" in t else 0)
+    pct = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:%|phần trăm)", t)
+    # the exact words that fired a phrase intent (DustText "HẾT HÀNG", SplitFlap "CHỈ HÔM NAY"...)
+    said = {}
+    for k in ("gone", "deadline", "warning", "reveal", "key", "feel", "search", "self", "social", "call"):
+        mm = re.search(INTENTS[k], low)
+        if mm:
+            said[k] = t[mm.start():mm.end()].strip(" ,.!?")
     return {"tags": sorted(tags), "prices": ps, "year": (YEAR_RE.search(t).group(0) if YEAR_RE.search(t) else None),
             "product": prod.group(0) if prod else None, "list_n": int(n_list.group(1)) if n_list else None,
-            "items": short_items if len(short_items) >= 2 else [], "quote": m.group(1) if m else None, "energy": energy}
+            "items": short_items if len(short_items) >= 2 else [], "quote": m.group(1) if m else None, "energy": energy,
+            "pct": pct.group(1) if pct else None, "said": said}
 
 
 def keyword(sent: dict, info: dict) -> str:
@@ -362,7 +384,9 @@ GRAD = {"gold": ["#FFE7A3", "#FF8A1F"], "orange": ["#FFE7A3", "#FF8A1F"], "red":
         "mono": ["#FFFFFF", "#C9CED8"]}
 STOP_S = {strip(x) for x in STOP if x not in ("một", "hai", "ba")} | {strip(x) for x in "bạn mình em anh chị tôi ta họ nó cái chỗ thứ để từ khi nếu vì như nên rồi lại ra vào lên xuống đi về nào gì sao thế ấy".split()}
 COVERED = {"HudChapter", "NeonTunnel", "frost", "ExplainCanvas", "PunchWord", "MetalText", "QuoteCard", "VsCards", "Odometer", "CountUp",
-           "PriceSlash", "GiantCaption", "DecodeText", "GlassText", "NeonText", "CubeFlip", "Stamp", "NumberTitle"}  # these carry the words above the head
+           "PriceSlash", "GiantCaption", "DecodeText", "GlassText", "NeonText", "CubeFlip", "Stamp", "NumberTitle",
+           "SliceText", "RansomText", "Text3D", "DustText", "SplitFlap", "StatTitle", "BarChart", "Receipt", "Highlighter", "FocusText",
+           "RaysTitle", "InkText", "NumberList", "TypeBar", "SpacedCaps", "WriteOn", "CommentsDrop"}  # these carry the words above the head
 
 
 def wordpop(sents: list[dict], infos: list[dict], picks: dict, a: dict, theme: str) -> list[dict]:
@@ -492,7 +516,51 @@ CAT = [
     ("NameTag", {"intro"}, 7, False, "bottom", {"hype", "calm", "story"}),
     ("Countdown", {"question"}, 3, False, "top", {"hype"}),
     ("ExplainCanvas", {"list", "process", "compare"}, 8, True, "full", {"calm", "story", "hype"}),  # NARRATE pack: speaker in a live bubble
+    # ---- 30/11/2026: stored effects the brain now picks by itself (builders below; each needs what it shows in the words)
+    ("Cracks", {"warning"}, 7, True, "top", {"hype", "story", "calm", "comedy"}),
+    ("Shockwave", {"shock", "reveal"}, 4, False, "person", {"hype", "story"}),
+    ("SliceText", {"shock", "discount", "turn"}, 5, True, "top", {"hype"}),
+    ("RansomText", {"warning", "reveal", "joke"}, 5, True, "top", {"story", "comedy"}),
+    ("Text3D", {"quality", "reveal"}, 6, True, "top", {"calm", "hype", "story"}),
+    ("WeaveText", {"quality", "intro"}, 5, True, "person", {"calm", "hype"}),
+    ("OrbitRing", {"tech", "quality"}, 4, False, "person", {"hype", "calm"}),
+    ("Portal", {"reveal"}, 6, True, "person", {"story", "hype"}),
+    ("DustText", {"gone"}, 9, True, "top", {"hype", "calm", "story", "comedy"}),
+    ("SplitFlap", {"deadline", "price"}, 7, False, "top", {"hype", "calm", "story"}),
+    ("StatTitle", {"percent", "price"}, 8, True, "top", {"hype", "calm", "story"}),
+    ("BarChart", {"data", "compare", "percent"}, 7, True, "top", {"calm", "story", "hype"}),
+    ("Receipt", {"price", "money"}, 7, True, "top", {"hype", "calm"}),
+    ("CommentsDrop", {"social"}, 8, False, "top", {"hype", "calm", "story"}),
+    ("NotifyStack", {"cta"}, 4, False, "top", {"hype"}),
+    ("IncomingCall", {"call"}, 8, False, "top", {"hype", "calm", "story"}),
+    ("Highlighter", {"key"}, 7, False, "top", {"calm", "story", "hype"}),
+    ("FocusText", {"feel", "key", "question"}, 5, True, "full", {"calm", "story"}),
+    ("colorize", {"self", "story"}, 5, True, "full", {"story", "calm"}),
+    ("clone", {"self", "compare"}, 6, True, "person", {"calm", "hype", "story"}),
+    ("neon", {"tech"}, 5, True, "person", {"hype", "calm"}),
+    ("doodle", {"joke", "shock"}, 5, True, "person", {"comedy", "hype"}),
+    ("freeze", {"intro"}, 9, True, "person", {"hype", "calm", "story"}),
+    ("NumberList", {"list"}, 6, False, "side", {"calm", "story"}),
+    ("IconSlam", {"list"}, 5, False, "top", {"hype"}),
+    ("TypeBar", {"search"}, 8, False, "top", {"calm", "hype", "story"}),
+    ("SpacedCaps", {"quality", "location"}, 4, False, "top", {"calm"}),
+    ("WriteOn", {"intro", "end"}, 4, False, "top", {"calm", "story"}),
+    ("InkText", {"story", "feel"}, 4, False, "top", {"story"}),
+    ("RaysTitle", {"reveal", "turn"}, 5, True, "top", {"story", "calm"}),
+    ("TearAway", {"turn"}, 4, True, "full", {"hype", "story", "calm"}),
 ]
+EMOJI = {"money": "💰", "home": "🏠", "pin": "📍", "clock": "⏱️", "shield": "🛡️", "bolt": "⚡", "users": "👥", "chat": "💬",
+         "search": "🔍", "chart": "📈", "car": "🚗", "school": "🎓", "wave": "🌊", "tree": "🌳", "star": "⭐"}
+# light accents for quiet stretches (any sentence: they only need a keyword); full-screen scenes count as busy till their end
+FILL_FX = ["DecodeText", "NeonText", "GlassText", "SpacedCaps", "Shockwave", "bgblur", "spotlight", "IconSlam", "OrbitRing",
+           "Highlighter", "WeaveText", "InkText", "SliceText", "MetalText", "Text3D"]
+SCENE_FX = {"HudChapter", "NeonTunnel", "ExplainCanvas", "frost", "FocusText", "colorize"}
+KICKER = {"shop": "SHOP", "phone": "SHOP ĐIỆN THOẠI", "realestate": "BẤT ĐỘNG SẢN", "spa": "SPA & LÀM ĐẸP", "food": "ẨM THỰC",
+          "edu": "CHIA SẺ KIẾN THỨC", "finance": "TÀI CHÍNH", "gym": "HUẤN LUYỆN VIÊN", "travel": "DU LỊCH", "car": "Ô TÔ – XE MÁY",
+          "fashion": "THỜI TRANG", "news": "TIN TỨC", "vlog": "VLOG"}
+# transitions on a sentence cut (clip "transition"): drawn over a hard cut, no overlap, auto sound; rotated by style + history
+TRANSITIONS = {"hype": ["whip", "zoomthru", "glitch", "spinwhip", "zoomblur", "tumble"], "calm": ["leak", "zoomblur", "whip", "tumble"],
+               "story": ["leak", "glitch", "zoomblur", "whip"], "comedy": ["spinwhip", "glitch", "whip"]}
 HEROES_GAP = {"calm": 7.0, "story": 6.5, "hype": 5.0}
 BRAND_HINT: dict = {}
 
@@ -657,6 +725,215 @@ def build(name: str, sent: dict, info: dict, a: dict, ctx: dict) -> list[dict] |
         return [{"type": "motion", "comp": "NameTag", "start": s, "end": e, "props": {"name": ctx["brand"], "role": ctx.get("role", "")}}]
     if name == "Countdown":
         return [{"type": "motion", "comp": "Countdown", "start": s, "end": e, "props": {"from": 3, "y": top_y + 0.05}}] if e - s >= 1.5 else None
+    return build_more(name, sent, info, a, ctx, top_y)
+
+
+def _said(info: dict, k: str, lo: int = 2, hi: int = 16) -> str | None:
+    w = (info.get("said") or {}).get(k)
+    return w.upper() if w and lo <= len(w) <= hi else None
+
+
+def _around(sent: dict, phrase: str, n: int = 6) -> str:
+    """Up to n words of the sentence around phrase (the Highlighter / FocusText sub line)."""
+    ws = sent["text"].strip(" .!?").split()
+    low = [strip(w).strip(",.!?") for w in ws]
+    first = strip(phrase.split()[0]) if phrase else ""
+    j = next((k for k, w in enumerate(low) if w == first), 0)
+    a0 = max(0, min(j - n // 2, len(ws) - n))
+    return " ".join(ws[a0:a0 + n]).strip(" ,")
+
+
+def build_more(name: str, sent: dict, info: dict, a: dict, ctx: dict, top_y: float) -> list[dict] | None:
+    """Builders for the effects added on 30/11/2026. Same contract as build(): None when the words don't carry it."""
+    s, e = sent["start"], sent["end"]
+    ps = info["prices"]
+    fx, fy, fh = a["face"][0], a["face"][1], a["face_h"]
+    pw = a["person"][2] - a["person"][0]
+    side_x = 0.78 if ctx["free_side"] == "right" else 0.22
+    tripod_ok = a["tripod"] and a.get("face_seen", 1) > 0.5
+    if name == "Cracks":
+        w = (info.get("said") or {}).get("warning", "")
+        t0 = word_time(sent, w) if w else s + 0.2
+        return [{"type": "motion", "comp": "Cracks", "start": t0, "end": min(e, t0 + 2.2), "props": {"x": side_x, "y": round(top_y + 0.05, 3)}}]
+    if name == "Shockwave":
+        t0 = word_time(sent, keyword(sent, info))
+        return [{"type": "motion", "comp": "Shockwave", "start": t0, "end": min(e, t0 + 1.1),
+                 "props": {"x": round(fx, 3), "y": round(fy, 3), "color": ctx.get("accent", "#FFFFFF")}}]
+    if name in ("SliceText", "RansomText", "RaysTitle", "InkText"):
+        k = keyword(sent, info).upper()
+        if not 2 <= len(k) <= (10 if name == "SliceText" else 14):
+            return None
+        t0 = word_time(sent, k)
+        if name == "RaysTitle":
+            return [{"type": "motion", "comp": "RaysTitle", "start": t0, "end": e, "props": {"title": k, "sub": "", "y": top_y + 0.04, "size": 150}}]
+        if name == "InkText":
+            return [{"type": "motion", "comp": "InkText", "start": t0, "end": e, "props": {"text": k[:1] + k[1:].lower(), "y": top_y + 0.04, "size": 130}}]
+        return [{"type": "motion", "comp": name, "start": t0, "end": e, "props": {"text": k, "y": top_y + 0.02}}]
+    if name == "Text3D":  # big 3D words standing in the room, the speaker in front
+        k = keyword(sent, info).upper()
+        if not tripod_ok or a["person"][1] < 0.14 or not 2 <= len(k) <= 12:
+            return None
+        return [{"type": "motion", "comp": "Text3D", "start": word_time(sent, k), "end": e, "behind": True,
+                 "props": {"text": k, "y": round(max(0.16, a["person"][1] + 0.02), 3), "size": 200 if len(k) <= 7 else 150}}]
+    if name == "WeaveText":  # the brand ribbon wraps round the speaker (back half behind them)
+        if not tripod_ok or not ctx["brand"] or pw > 0.7:
+            return None
+        return [{"type": "motion", "comp": "WeaveText", "start": s, "end": e,
+                 "props": {"text": ctx["brand"].upper() + " • ", "y": round(min(0.75, fy + fh * 1.7), 3), "x": round(fx, 3)}}]
+    if name == "OrbitRing":
+        k = keyword(sent, info).upper()
+        if not tripod_ok or not 2 <= len(k) <= 14:
+            return None
+        return [{"type": "motion", "comp": "OrbitRing", "start": s, "end": e,
+                 "props": {"text": f"{k} • {k} • ", "x": round(fx, 3), "y": round(max(0.1, fy - fh * 0.55), 3), "color": ctx.get("accent")}}]
+    if name == "Portal":
+        if not tripod_ok or pw > 0.65:
+            return None
+        return [{"type": "motion", "comp": "Portal", "start": s, "end": e,
+                 "props": {"x": round(fx, 3), "y": round(min(0.7, fy + fh * 1.2), 3), "color": ctx.get("accent")}}]
+    if name == "DustText":
+        k = _said(info, "gone", 3, 14)
+        if not k:
+            return None
+        t0 = word_time(sent, k)
+        return [{"type": "motion", "comp": "DustText", "start": t0, "end": max(e, t0 + 2.0),
+                 "props": {"text": k, "y": top_y + 0.03, "size": 150 if len(k) <= 9 else 120, "dustAt": 1.1}}]
+    if name == "SplitFlap":
+        k = _said(info, "deadline", 3, 16)
+        if not k and ps:  # airport-board flip on the price ("8.190.000Đ")
+            k = (ps[-1]["show"] + ("Đ" if ps[-1]["unit"] == "đ" else " " + ps[-1]["unit"].upper()))
+            k = k if len(k) <= 14 else None
+            if k:
+                t0 = word_time(sent, ps[-1]["text"])  # every tile needs ~1 s to lock: keep it on screen 2 s at least
+                return [{"type": "motion", "comp": "SplitFlap", "start": t0, "end": max(e, t0 + 2.0), "props": {"text": k, "y": top_y}}]
+        t0 = word_time(sent, k)
+        return [{"type": "motion", "comp": "SplitFlap", "start": t0, "end": max(e, t0 + 2.0), "props": {"text": k, "y": top_y}}] if k else None
+    if name == "StatTitle" and not info.get("pct") and ps:  # the price as a metallic headline number that counts up
+        p = ps[-1]
+        return [{"type": "motion", "comp": "StatTitle", "start": word_time(sent, p["text"]), "end": e,
+                 "props": {"value": p["show"], "unit": "đ" if p["unit"] == "đ" else p["unit"], "caption": info.get("product") or "",
+                           "y": round(top_y, 3), "tone": "champagne" if ctx.get("metal") == "gold" else "white", "size": 170}}]
+    if name == "StatTitle" and info.get("pct"):
+        cap = _around(sent, info["pct"], 5)
+        return [{"type": "motion", "comp": "StatTitle", "start": word_time(sent, info["pct"]), "end": e,
+                 "props": {"value": info["pct"], "unit": "%", "caption": cap, "y": round(top_y, 3),
+                           "tone": "champagne" if ctx.get("metal") == "gold" else "white", "size": 190}}]
+    if name == "BarChart":
+        vals = [(p["value"], p["show"] + ("" if p["unit"] == "đ" else " " + p["unit"])) for p in ps]
+        if len(vals) < 2 or len({v for v, _ in vals}) < 2:
+            pc = re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:%|phần trăm)", sent["text"])
+            vals = [(float(x.replace(",", ".")), x + "%") for x in pc]
+        if len(vals) < 2 or len({v for v, _ in vals}) < 2:
+            return None
+        bars = [{"v": v, "label": lab} for v, lab in vals[:4]]
+        return [{"type": "motion", "comp": "BarChart", "start": s, "end": e, "props": {"bars": bars, "y": round(top_y + 0.04, 3)}}]
+    if name == "Receipt":  # a printed bill only when the sentence lists 3+ amounts (a breakdown); total only if it is said
+        if len(ps) < 3:
+            return None
+        items = []
+        for p in ps[:5]:
+            before = sent["text"][:sent["text"].find(p["text"])].split()[-3:]
+            lab = " ".join(w.strip(",.:") for w in before if strip(w.strip(",.:")) not in STOP_S)[:18] or "Mục"
+            items.append({"t": lab[:1].upper() + lab[1:], "v": p["show"] + ("đ" if p["unit"] == "đ" else " " + p["unit"])})
+        tot = re.search(r"(tổng|tất cả|cả thảy)", sent["text"], re.I)
+        props = {"title": (ctx["brand"] or "HOÁ ĐƠN").upper(), "items": items[:-1] if tot else items, "w": 0.72}
+        if tot:
+            props.update(total=items[-1]["v"], totalLabel="TỔNG")
+        return [{"type": "motion", "comp": "Receipt", "start": s, "end": e, "props": props}]
+    if name == "CommentsDrop":  # only words the speaker quotes ("nhiều bạn hỏi là có trả góp không")
+        m = re.search(r"(?:hỏi|nói|khen|bảo|review|đánh giá)\s+(?:là|rằng|mình|em|shop)?\s*(.{6,60}?)(?:[.!?]|$)", sent["text"], re.I)
+        if not m or len(m.group(1).split()) < 3:
+            return None
+        q = m.group(1).strip(" ,")
+        return [{"type": "motion", "comp": "CommentsDrop", "start": s + 0.2, "end": e,
+                 "props": {"y": 0.11, "items": [{"t": q[:1].upper() + q[1:] + ("?" if "question" in info["tags"] and not q.endswith("?") else ""),
+                                      "name": "khách hàng"}]}}]
+    if name == "NotifyStack":
+        if not re.search(r"(inbox|nhắn tin|tin nhắn)", sent["text"], re.I):
+            return None
+        app = "Zalo" if re.search(r"zalo", sent["text"], re.I) else "Messenger"
+        return [{"type": "motion", "comp": "NotifyStack", "start": s + 0.2, "end": e,
+                 "props": {"y": 0.1, "items": [{"t": f"Tin nhắn mới cho {ctx['brand']}" if ctx["brand"] else "Bạn có tin nhắn mới", "app": app, "icon": "💬"}]}}]
+    if name == "IncomingCall":
+        phone = re.search(r"(0\d[\d .]{7,12}\d)", sent["text"])
+        nm = ctx["brand"] or "Hotline"
+        return [{"type": "motion", "comp": "IncomingCall", "start": s + 0.15, "end": e,
+                 "props": {"name": nm, "sub": phone.group(1) if phone else "đang gọi...", "initial": nm[:1], "y": 0.1}}]
+    if name == "Highlighter":
+        k = (info.get("said") or {}).get("key")
+        if not k:
+            return None
+        txt = _around(sent, k, 6)
+        return [{"type": "motion", "comp": "Highlighter", "start": word_time(sent, k) - 0.1, "end": e,
+                 "props": {"text": txt, "mark": k, "x": 0.5, "y": round(top_y, 3), "color": ctx.get("accent", "#FFD84D") + "BF"}}]
+    if name == "FocusText":  # rack focus: words sharp over a soft room, then focus pulls back to the speaker
+        k = (info.get("said") or {}).get("feel") or (info.get("said") or {}).get("key") or keyword(sent, info)
+        k = k.upper()
+        if not 2 <= len(k) <= 14 or e - s < 2.0:
+            return None
+        return [{"type": "motion", "comp": "FocusText", "start": s, "end": e, "props": {"text": k, "sub": "", "y": 0.32, "size": 150}}]
+    if name == "colorize":  # B&W -> colour on "ngày xưa / hồi trước"
+        if not ((info.get("said") or {}).get("self") or re.search(r"(ngày xưa|hồi đó|hồi trước|năm đó)", sent["text"], re.I)):
+            return None
+        return [{"type": "colorize", "start": s, "end": e, "mode": "fade" if ctx["style"] != "hype" else "wipe", "hold": 0.4}]
+    if name == "clone":  # "mình ngày xưa / bây giờ": copies of the speaker pop in beside them
+        if not tripod_ok or pw > 0.42 or ps or e - s < 1.6:
+            return None
+        return [{"type": "clone", "start": s, "end": e,
+                 "copies": [{"dx": -0.28, "scale": 0.82, "flip": True}, {"dx": 0.28, "scale": 0.82, "flip": True, "at": 0.12}]}]
+    if name == "neon":
+        if not tripod_ok:
+            return None
+        return [{"type": "neon", "start": s, "end": e, "color": ctx.get("accent", "#FF3FD8"), "cycle": ctx["style"] == "hype"}]
+    if name == "doodle":  # hand-drawn outline round the speaker + crown / stars / word
+        if not tripod_ok:
+            return None
+        k = keyword(sent, info).upper()
+        word = (k + "!") if 2 <= len(k) <= 6 else "WOW!"
+        return [{"type": "outline", "start": s, "end": e, "color": "#FFFFFF", "width": 9, "gap": 16, "boil": 3},
+                {"type": "motion", "comp": "DoodleStickers", "start": s, "end": e,
+                 "props": {"x": round(fx, 3), "y": round(max(0.12, fy - fh * 0.9), 3), "word": word}}]
+    if name == "freeze":  # character intro: flash, frame freezes, name card
+        if not ctx["brand"] or e - s < 1.6 or a.get("face_seen", 1) < 0.5:
+            return None
+        t0 = s + min(0.5, (e - s) * 0.25)
+        return [{"type": "freeze", "start": round(t0, 3), "end": round(min(e, t0 + 1.5), 3), "name": ctx["brand"],
+                 "role": ctx.get("role", ""), "kicker": ctx.get("kicker", ""), "style": "dark"}]
+    if name == "NumberList" and len(info["items"]) >= 3:
+        items = [x[:1].upper() + x[1:] for x in info["items"][:5]]
+        if max(len(x) for x in items) > 22:
+            return None
+        title = f"{info['list_n']} điều" if info.get("list_n") else ""
+        return [{"type": "motion", "comp": "NumberList", "start": s, "end": e,
+                 "props": {"title": title, "items": items, "x": 0.08 if ctx["free_side"] == "left" else 0.5, "y": max(0.14, top_y), "size": 54}}]
+    if name == "IconSlam" and len(info["items"]) >= 2:
+        ics = [EMOJI.get(icon_for(x)) for x in info["items"][:4]]
+        ics = [x for x in ics if x]
+        if len(ics) < 2:
+            return None
+        xs = [0.2, 0.8, 0.3, 0.7] if ctx["free_side"] == "right" else [0.8, 0.2, 0.7, 0.3]
+        its = [{"icon": ic, "x": xs[k], "y": round(top_y + 0.04 + 0.1 * (k // 2), 3),
+                "at": round(max(0.1, word_time(sent, info["items"][k]) - s), 2)} for k, ic in enumerate(ics)]
+        return [{"type": "motion", "comp": "IconSlam", "start": s, "end": e, "props": {"items": its, "size": 120}}]
+    if name == "TypeBar":
+        k = keyword(sent, info)
+        if not 2 <= len(k) <= 28:
+            return None
+        return [{"type": "motion", "comp": "TypeBar", "start": s, "end": e, "props": {"text": k.lower(), "mode": "search", "suggest": "", "y": 0.12}}]
+    if name == "SpacedCaps":
+        k = keyword(sent, info).upper()
+        if not 3 <= len(k) <= 18:
+            return None
+        return [{"type": "motion", "comp": "SpacedCaps", "start": word_time(sent, k), "end": e,
+                 "props": {"text": k, "sub": ctx["brand"].upper() if ctx["brand"] else "", "y": round(top_y + 0.05, 3), "size": 48}}]
+    if name == "WriteOn":
+        if not ctx["brand"] or len(ctx["brand"]) > 16:
+            return None
+        return [{"type": "motion", "comp": "WriteOn", "start": s + 0.2, "end": max(e, s + 2.2), "props": {"text": ctx["brand"], "y": top_y + 0.04, "size": 140}}]
+    if name == "TearAway":  # the last frame of the previous sentence tears away to reveal this one
+        if sent["i"] == 0 or e - s < 1.4:
+            return None
+        return [{"type": "motion", "comp": "TearAway", "start": s, "end": s + 0.9, "props": {"src": f"frame:{max(0.0, s - 0.05):.2f}", "at": 0.05}}]
     return None
 
 
@@ -797,8 +1074,12 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
     free_side = "right" if (1 - a["person"][2]) >= a["person"][0] else "left"
     ctx = {"brand": opt.brand or "", "style": style, "free_side": free_side, "broll": broll_files(opt.broll), "logo": opt.logo or "",
            "metal": "red" if theme == "red" else ("silver" if theme in ("blue", "mono", "sky") else "gold"),
-           "price_label": "", "accent": GRAD.get(theme, GRAD["gold"])[1]}
+           "price_label": "", "accent": GRAD.get(theme, GRAD["gold"])[1], "kicker": KICKER.get(ind, "")}
     wp_mode = pick_captions(opt, words, ind, style, full)
+    hist, hkey = getattr(opt, "_hist", []), getattr(opt, "_key", "")
+
+    def hs(name: str) -> float:  # variety log: effects from the last 3 videos lose points, long-unused ones gain
+        return fx_check.hist_score(hist, hkey, name) if hist else 0.0
     # score every (sentence, effect)
     cands = []
     for s, info in zip(sents, infos):
@@ -809,7 +1090,7 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
             hit = serves & tags
             if not hit:
                 continue
-            sc = base + 1.5 * (len(hit) - 1) + info["energy"] * 0.6 + rnd.random() * 0.8
+            sc = base + 1.5 * (len(hit) - 1) + info["energy"] * 0.6 + rnd.random() * 0.8 + hs(name)
             if zone == "person" and not a["tripod"]:
                 sc -= 3
             cands.append((sc, s["i"], name, hero, zone))
@@ -828,6 +1109,9 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
                 return False
             if p["name"] == name and abs(j - i) <= 2:
                 return False
+            fam = fx_check.family(name)  # two price cards / two big-word titles back to back read as one effect repeated
+            if fam in fx_check.FAMILY and fx_check.family(p["name"]) == fam and abs(sents[j]["start"] - s["start"]) < 9:
+                return False
         if hero and any(abs(t - s["start"]) < HEROES_GAP[style] for t in last_hero):
             return False
         if name == "FollowCard" and i < len(sents) - 2:
@@ -837,16 +1121,32 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
     # forced hook (sentence 0): text behind the head on tripod shots, else a decode / big keyword
     s0, i0 = sents[0], infos[0]
     k0 = keyword(s0, i0).upper()
-    hook = []
+    # 30/11/2026: the hook rotates between videos (variety log) instead of always GiantCaption / DecodeText
+    hooks = []  # (name, preference)
     if a["tripod"] and a["person"][1] > 0.14 and 2 <= len(k0) <= 11:
-        hook = [{"type": "bg", "start": s0["start"], "end": s0["end"], "blur": 24, "fade": 0.3},
-                {"type": "motion", "comp": "GiantCaption", "start": s0["start"] + 0.12, "end": s0["end"], "behind": True,
-                 "props": {"text": k0, "y": round(max(0.12, a["person"][1] + 0.03), 3), "size": 300 if len(k0) <= 6 else 220}}]
-        picks[0] = {"name": "GiantCaption", "why": "hook: keyword behind the head", "layers": hook}
-    elif 2 <= len(k0) <= 16:
-        hook = build("DecodeText", s0, i0, a, ctx)
+        hooks += [("GiantCaption", 1.0), ("Text3D", 0.6)]
+    if 2 <= len(k0) <= 16:
+        hooks.append(("DecodeText", 0.5))
+    if 2 <= len(k0) <= 10 and "hype" in style_set:
+        hooks.append(("SliceText", 0.4))
+    if 2 <= len(k0) <= 12 and style in ("story", "calm"):
+        hooks.append(("RaysTitle", 0.3))
+    if "intro" in i0["tags"] and ctx["brand"]:
+        hooks.append(("freeze", 0.8))
+    if "gone" in i0["tags"]:
+        hooks.append(("DustText", 1.2))
+    hooks.sort(key=lambda h: -(h[1] + hs(h[0]) + rnd.random() * 0.5))
+    for hname, _ in hooks:
+        if hname == "GiantCaption":
+            hook = [{"type": "bg", "start": s0["start"], "end": s0["end"], "blur": 24, "fade": 0.3},
+                    {"type": "motion", "comp": "GiantCaption", "start": s0["start"] + 0.12, "end": s0["end"], "behind": True,
+                     "props": {"text": k0, "y": round(max(0.12, a["person"][1] + 0.03), 3), "size": 300 if len(k0) <= 6 else 220}}]
+        else:
+            hook = build(hname, s0, i0, a, ctx)
         if hook:
-            picks[0] = {"name": "DecodeText", "why": "hook: keyword reveal", "layers": hook}
+            picks[0] = {"name": hname, "why": "hook (xoay vòng giữa các video)", "layers": hook}
+            used[hname] = 1
+            break
     if 0 in picks:
         last_hero.append(s0["start"])
     # HUD pack: a process / roadmap list becomes a full-screen chapter; an early question gets the neon tunnel (needs B-roll)
@@ -885,6 +1185,42 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
         used[name] = used.get(name, 0) + 1
         if hero:
             last_hero.append(sents[i]["start"])
+    # gap filler (30/11/2026): sentences with no intent word left long quiet stretches (>6 s). Give the quietest a light
+    # keyword accent, rotated by the variety log, so the picture never sits still for long.
+    def spans() -> list[tuple[float, float]]:
+        out = []
+        for j, p in picks.items():
+            if not p["layers"]:
+                continue
+            st_ = min(float(l.get("start", sents[j]["start"])) for l in p["layers"])
+            en_ = max(float(l.get("end", st_ + 1.5)) for l in p["layers"])
+            out.append((st_, en_ if p["name"] in SCENE_FX else min(en_, st_ + 4.0)))
+        return out
+
+    for i in range(1, len(sents) - 1):
+        if len(picks) >= target + 2:  # a little over the density target is fine when the picture would sit still
+            break
+        if i in picks or sents[i]["end"] - sents[i]["start"] < 1.0 or "cta" in infos[i]["tags"]:  # CTA lines keep their card
+            continue
+        st = sents[i]["start"]
+        sp = spans()
+        prev_end = max([en for b_, en in sp if b_ < st] or [0.0])
+        nxt = min([b_ for b_, _ in sp if b_ > st + 0.1] or [total])
+        if nxt - prev_end < 6.0 or st - prev_end < 2.0:
+            continue
+        for name in sorted(FILL_FX, key=lambda n: -(hs(n) + rnd.random() * 1.2)):
+            meta = next(c for c in CAT if c[0] == name)
+            if (meta[4] == "person" and not a["tripod"]) or not (meta[5] & style_set):
+                continue
+            if not ok(i, name, meta[3], meta[4]):
+                continue
+            lay = build(name, sents[i], infos[i], a, ctx)
+            if lay:
+                picks[i] = {"name": name, "why": "lấp khoảng trống", "layers": lay}
+                used[name] = used.get(name, 0) + 1
+                if meta[3]:
+                    last_hero.append(st)
+                break
     # CTA / ending
     last = len(sents) - 1
     if last not in picks and last > 0:
@@ -900,10 +1236,46 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
             if lay:
                 picks[last] = {"name": name, "why": "ending / call to action", "layers": lay}
                 break
+    # transitions (30/11/2026): on real cuts only (source jumps), first on a turn / reveal / story sentence, then where the
+    # picture has been quiet longest; one every ~18 s at most, never two of the same kind in a row
+    trans = {}
+    n_tr = int(total // 18)
+    pool = TRANSITIONS.get("comedy" if opt.comedy else style, TRANSITIONS["calm"])
+    cuts = ar["cuts"]
+
+    def real_cut(i: int) -> bool:
+        p, c = cuts[i - 1], cuts[i]
+        return (p.get("src") != c.get("src")) or abs(float(c.get("in", 0)) - float(p.get("out", 0))) > 0.05
+
+    if n_tr:
+        ev_t = sorted(sents[j]["start"] for j in picks)
+        opts_ = []
+        for i in range(2, len(sents)):
+            if picks.get(i, {}).get("name") in ("TearAway", "HudChapter", "NeonTunnel", "ExplainCanvas", "freeze"):
+                continue
+            st = sents[i]["start"]
+            quiet = st - max([t for t in ev_t if t < st - 0.1] or [0.0])
+            prio = (3 if {"turn", "reveal", "story"} & set(infos[i]["tags"]) else 0) + min(quiet, 8) / 2 + rnd.random() * 0.5
+            prio += 1.0 if real_cut(i) else 0.0
+            opts_.append((prio, i))
+        names = sorted(pool, key=lambda n: -(hs("tr:" + n) + rnd.random() * 0.9))
+        for prio, i in sorted(opts_, reverse=True):
+            if len(trans) >= n_tr:
+                break
+            if any(abs(sents[i]["start"] - sents[j]["start"]) < 8 for j in trans):
+                continue
+            trans[i] = None
+        prev_tr = None
+        for i in sorted(trans):
+            # zoomblur / tumble look for a real cut in the frame; on a continuous take only the drawn-over kinds fit
+            ok_names = [n for n in names if real_cut(i) or n in ("whip", "glitch", "leak", "zoomthru", "spinwhip")]
+            fresh = [n for n in ok_names if n not in trans.values()]
+            trans[i] = prev_tr = (fresh or [n for n in ok_names if n != prev_tr] or ok_names)[0]
     # camera: hook, emphasis on the strongest sentences, then alternate without three alike in a row
     energy = sorted(((infos[i]["energy"], i) for i in range(1, len(sents))), reverse=True)
     cam = {0: "HOOK"}
-    big = [i for en, i in energy if en >= 2][:3]
+    head_fx = {"clone", "freeze", "Portal", "WeaveText", "OrbitRing", "doodle", "Shockwave", "TearAway", "popout", "dolly"}
+    big = [i for en, i in energy if en >= 2 and picks.get(i, {}).get("name") not in head_fx][:3]
     for k, i in enumerate(big):
         cam[i] = "SNAP" if (k == 0 and style == "hype") else "EMPH"
     cyc = ["PUSH", "PUNCH", "PULL", "PUSH", "STILL"]
@@ -911,8 +1283,9 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
     for i in range(1, len(sents)):
         if i in cam:
             continue
-        if picks.get(i, {}).get("name") in ("popout", "dolly", "frost", "GiantCaption", "HudChapter", "NeonTunnel", "ExplainCanvas"):
-            cam[i] = "STILL"
+        if picks.get(i, {}).get("name") in ("popout", "dolly", "frost", "GiantCaption", "HudChapter", "NeonTunnel", "ExplainCanvas",
+                                            "clone", "freeze", "Portal", "WeaveText", "OrbitRing", "doodle", "Shockwave", "TearAway"):
+            cam[i] = "STILL"  # placed on the measured head: a camera move would slide the head away from it
             continue
         mv = cyc[c % len(cyc)]
         if i >= 2 and cam.get(i - 1) == mv and cam.get(i - 2) == mv:
@@ -951,9 +1324,10 @@ def decide(ar: dict, words: list[dict], a: dict, opt) -> dict:
     loop = (opt.aspect == "9:16" and total < 75)
     return {"industry": ind, "style": style, "theme": theme, "density_target": target, "sentences": [
         {"i": s["i"], "start": s["start"], "end": s["end"], "text": s["text"], "tags": info["tags"], "cam": cam.get(s["i"], "STILL"),
-         "effect": picks.get(s["i"], {}).get("name"), "why": picks.get(s["i"], {}).get("why")} for s, info in zip(sents, infos)],
+         "effect": picks.get(s["i"], {}).get("name"), "why": picks.get(s["i"], {}).get("why"),
+         "transition": trans.get(s["i"])} for s, info in zip(sents, infos)],
         "picks": {str(i): p for i, p in picks.items()}, "cam": {str(i): v for i, v in cam.items()}, "captions": caps, "wordpop": wpop,
-        "captions_mode": mode,
+        "captions_mode": mode, "transitions": {str(i): v for i, v in trans.items()},
         "studio": studio, "loopback": loop}
 
 
@@ -965,6 +1339,8 @@ def to_plan(ar: dict, a: dict, b: dict, opt, root: Path) -> dict:
     for i in range(len(st)):
         e = st[i + 1] if i + 1 < len(st) else total
         clips.append({"src": ar["src"], "in": st[i], "out": e, "focus": face[0], **CAM[b["cam"].get(str(i), "STILL")](face)})
+        if b.get("transitions", {}).get(str(i)):
+            clips[-1]["transition"] = b["transitions"][str(i)]
     ov = []
     if b["studio"].get("props"):
         ov += b["studio"]["props"]
@@ -1026,6 +1402,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0, help="change it to get a different but equally valid pick")
     ap.add_argument("-o", "--out", default=None)
     ap.add_argument("--plan", default=None, help="also write a complete plan_vip.json")
+    ap.add_argument("--history", default=None, help="variety log (default ~/.video-vip-pro/fx_history.json) or 'off'")
     ap.add_argument("--output", default="video_vip.mp4", help="video name written into the plan")
     opt = ap.parse_args()
     arp = Path(opt.aroll).resolve()
@@ -1045,6 +1422,8 @@ def main():
     if opt.aspect == "auto":
         opt.aspect = a["aspect"]
     BRAND_HINT["name"] = opt.brand
+    hp = fx_check.hist_path(opt.history)
+    opt._hist, opt._key = fx_check.hist_load(hp), fx_check.plan_key(arp)
     b = decide(ar, words, a, opt)
     out = Path(opt.out) if opt.out else root / "brain.json"
     out.write_text(json.dumps({"analysis": a, **b}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -1057,7 +1436,8 @@ def main():
         print(f"[brain] studio: {', '.join(k + ('=' + v['preset'] if isinstance(v, dict) and 'preset' in v else '') for k, v in b['studio'].items())}"
               f"{' + ' + str(len(b['studio'].get('props', []))) + ' phụ kiện' if b['studio'].get('props') else ''}")
     for s in b["sentences"]:
-        print(f"  {s['start']:6.2f} {s['cam']:5} {(s['effect'] or '-'):12} {('[' + ','.join(s['tags']) + ']'):28} {s['text'][:58]}")
+        tr = f"«{s['transition']}» " if s.get("transition") else ""
+        print(f"  {s['start']:6.2f} {s['cam']:5} {(s['effect'] or '-'):12} {('[' + ','.join(s['tags']) + ']'):28} {tr}{s['text'][:58]}")
     print(f"[brain] phụ đề: {'chữ nhảy WordStack' if b.get('captions_mode') == 'wordpop' else 'BlueText 2 tầng'}"
           f" (đổi bằng --captions wordpop|blue hoặc --seed)")
     if b.get("wordpop"):
@@ -1067,6 +1447,16 @@ def main():
         plan = to_plan(ar, a, b, opt, root)
         Path(opt.plan).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"[brain] plan -> {opt.plan} ({len(plan['clips'])} clip, {len(plan['overlays'])} lớp)")
+        for ln in fx_check.check(plan, opt._key, opt._hist):
+            print(ln)
+        ev, _ = fx_check.events(plan)
+        effects = sorted({n for _, n in ev})
+    else:
+        effects = sorted({p["name"] for p in b["picks"].values()} | {"tr:" + v for v in b["transitions"].values()})
+    if hp:  # variety log: the next video steers away from these (re-running on this video replaces its entry)
+        fx_check.hist_save(hp, {"key": opt._key, "effects": effects, "hook": b["picks"].get("0", {}).get("name", ""),
+                                "captions": b.get("captions_mode", "")})
+        print(f"[brain] sổ đa dạng: {len(opt._hist)} video trước | đã ghi video này -> {hp}")
     print(f"[brain] -> {out}")
 
 
