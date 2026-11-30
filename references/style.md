@@ -516,6 +516,17 @@ camera over `follow.blend` s and averages the road heading ahead, route cards st
 hand-held drift is slower. LocationReel dissolves scenes over `xfade` 0.6 s instead of white flashes. Captions break on
 commas and full stops. Road name plates show while the roads light, then hand over to the amenity pins.
 
+**v4 (hero house + radar back):** the house is a hero (`houses[{hero: true, dims: [w, d], chip_until, dims_until,
+fx_until, pulse_m, floor_step}]`): floors land one by one (0.3 s apart) and their windows light warm, glowing edges in the
+reel colour, a roof terrace, a light beam billboarded to the camera + ground pulses once it stands, the plot's width ×
+depth on the ground, a floor counter on the roof that hands over to the `sun` plate (`sun.lift_m` puts it above the roof
+instead of on the compass edge, where it hid the house; both sit 60 px in front of the beam). The camera dives to ~z 20.5
+(house ≈ 40 % of the frame) and orbits ~90°; `focus` {at, until, r, dim} sinks the city around the plot into the dark.
+The radar sweep is back in the amenities beat (`radar_until`, reel colour, label at the ring's bottom, radius = the
+farthest amenity, the camera fits the ring). `follow` heading = sum of chords from behind to ahead (`follow.look`, share
+of the route): segment angles snapped the map round at every OSRM kink (judder at 13–15 s). The 2.5D photo renders at
+the reel's fps (30 fps stepped inside a 60 fps reel).
+
 Make it ours, not the reel's: real km / minutes on every card, real photos of the places, the ward from OSM (label it
 "ranh phường theo OpenStreetMap" if the viewer could take it as a legal boundary), credits kept. Never fake a price: the
 `compare` numbers come from the user. Rendering note: the coarse satellite levels are skipped once a finer one is in

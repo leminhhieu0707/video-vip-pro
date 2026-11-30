@@ -457,6 +457,8 @@ def gather(cfg: dict, out: Path) -> dict:
     depth = num_in(cfg.get("specs"), ("dài", "sâu", "diện tích"), r"x\s*(\d+(?:[.,]\d+)?)", 18.0)
     floors = int(num_in(cfg.get("specs"), ("tầng",), r"(\d+)\s*tầng", 4))
     lot = lot_and_facing(gm.get("vector", {}), su, sv, mpu, width, depth)
+    if lot:
+        lot.update({"w": width, "d": depth})
     if lot and cfg.get("facing"):
         lot["facing"] = cfg["facing"]
         lot["facing_deg"] = {"Bắc": 0, "Đông Bắc": 45, "Đông": 90, "Đông Nam": 135, "Nam": 180, "Tây Nam": 225, "Tây": 270, "Tây Bắc": 315}.get(cfg["facing"], lot["facing_deg"])
@@ -677,9 +679,10 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
         step = max(1.7, (dur("routes") + 0.2) / len(routes))
         rts = [{"name": p["name"], "at": round(nb(a1 + 0.5 + i * step), 3), "dur": 1.4} for i, p in enumerate(routes)]
         f0 = nb(max(rts[-1]["at"] + 2.0, a1 + 0.3 + dur("routes") + 0.2))
-        f1 = f0 + 3.8
+        rlen = math.hypot(*[a - b for a, b in zip(routes[0]["line"][0], routes[0]["line"][-1])]) * mpu / 1000 if routes[0].get("line") else 4
+        f1 = f0 + min(5.0, max(4.0, 3.2 + rlen * 0.2))
         keys += [cam(a1 + 1.1, ctx["z_routes"], 26, 4, mu, mv), cam(f0, ctx["z_routes"] + 0.2, 30, 8, mu, mv)]
-        A.update(routes=rts, volna=True, follow={"name": routes[0]["name"], "from": f0, "to": f1, "z": 15.3, "tilt": 58, "blend": 1.2})
+        A.update(routes=rts, volna=True, follow={"name": routes[0]["name"], "from": f0, "to": f1, "z": 15.3, "tilt": 58, "blend": 1.2, "look": 0.1})
         sfx += [(a1, "whoosh", 0.4)] + [(r["at"], "data", 0.25) for r in rts] + [(r["at"] + 1.35, "pop", 0.5) for r in rts] + [(f0, "whoosh_air", 0.5), (f1 - 0.4, "boom", 0.3)]
         a_end = f1 + 0.4
     A["camera"] = keys
@@ -701,7 +704,7 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
         if house and cfg.get("parallax", True):
             try:
                 import parallax
-                px = parallax.make(house, d3, 540, 1056, 30, out, {"amount": 1.0, "dir": "in"})
+                px = parallax.make(house, d3, 540, 1056, int(cfg.get("fps", 60)), out, {"amount": 1.0, "dir": "in"})
                 photo = str(px) if px else house
             except Exception as e:  # noqa: BLE001
                 print(f"[2.5D] bỏ qua: {e}", file=sys.stderr)
@@ -715,7 +718,11 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     # ---------------- MAP B: roads + amenities → house rises in 3D + sun → drive-time areas → price (one camera)
     b0 = t0
     gst = 1.0 + 0.5 * max(0, len(plates) - 1)
+    rad_m = max([math.hypot(p["u"] - su, p["v"] - sv) * mpu for p in near] or [0]) * 1.08
+    rad = rad_m / mpu
     fp = [[su, sv]] + [[p["u"], p["v"]] for p in near] + [g["label_at"] for g in plates]
+    if rad_m > 150:
+        fp += [[su - rad, sv - rad], [su + rad, sv + rad]]
     fb = bbox(fp)
     z4 = min(16.6, z_fit(fb[2] - fb[0], fb[3] - fb[1], 0.72, 0.42))
     fu, fv = (fb[0] + fb[2]) / 2 - su, (fb[1] + fb[3]) / 2 - sv
@@ -726,24 +733,37 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
              pin_groups=[{"names": near_photo, "at": 0.9 + gst, "until": b1 - 0.2, "photo": True},
                          {"names": near_icon, "at": 1.3 + gst, "until": b1 - 0.2, "photo": False}],
              spokes_at=1.2 + gst, spokes_names=[p["name"] for p in near], spokes_until=b1 - 0.2)
+    if rad_m > 150:
+        rtxt = f"{round(rad_m / 50) * 50:.0f} M" if rad_m < 950 else f"{rad_m / 1000:.1f} KM".replace(".", ",").replace(",0 ", " ")
+        B.update(radar_at=0.5 + gst, radar_r=rad, radar_label=f"BÁN KÍNH {rtxt}", radar_until=b1 - 0.2)
+        sfx.append((b0 + 0.5 + gst, "scan", 0.45))
     keysB = [cam(0, z4 + 0.35, 50, -24, fu, fv), cam(b1 - 0.3, z4, 44, -8, fu, fv)]
     sfx += [(b0, "whoosh", 0.4)] + [(b0 + 0.4 + i * 0.5, "data", 0.22) for i in range(len(plates))] + [(b0 + 0.9 + gst + i * 0.18, "pop", 0.45) for i in range(len(near))]
     tcur = b1
     if lot:
         lines_at["sun"] = b0 + tcur + 0.6
-        d_b2 = max(6.0, 0.6 + dur("sun") + 2.0)
-        R = 75 / mpu  # compass radius 75 m
-        B.update(site_at=tcur + 1.4, site_draw=0.8,
-                 houses=[{"ring": lot["ring"], "floors": ctx["floors"], "fh": 3.6, "at": tcur + 2.0, "inset": 0.06}],
-                 osm3d_at=tcur + 1.1, osm3d_color="#E9EDF3",
-                 sun={"at": tcur + 2.4, "r": R, "facing": lot["facing_deg"], "label": f"HƯỚNG {lot['facing'].upper()}",
-                      "sub": SUN_SUB.get(lot["facing"], "")}, glow_roads_until=tcur + 0.2)
-        keysB += [cam(tcur + 2.0, 19.3, 58, 12), cam(tcur + d_b2, 19.45, 60, 30)]
+        d_b2 = max(7.4, 0.6 + dur("sun") + 2.4)
+        span = max(lot["d"], lot["w"], 3.6 * ctx["floors"])
+        zh = min(20.5, z_fit(2.7 * span / mpu, 2.7 * span / mpu, 1.0, 0.62))  # the house fills ~40 % of the frame
+        R = max(16.0, 1.1 * span) / mpu  # the compass rings the plot
+        n_fl, h_at = ctx["floors"], tcur + 1.6
+        h_done = h_at + (n_fl - 1) * 0.3 + 0.42
+        sun_at = h_done + 0.3
+        B.update(site_at=tcur + 1.1, site_draw=0.6,
+                 houses=[{"ring": lot["ring"], "floors": n_fl, "fh": 3.6, "at": h_at, "inset": 0.06, "hero": True, "dims": [lot["w"], lot["d"]],
+                          "chip_until": sun_at + 1.2, "dims_until": sun_at + 1.2, "pulse_m": max(10.0, 0.6 * span)}],
+                 osm3d_at=tcur + 0.9, osm3d_color="#E9EDF3",
+                 focus={"at": tcur + 0.8, "r": 3.2 * span / mpu, "dim": 0.6},
+                 sun={"at": sun_at, "r": R, "facing": lot["facing_deg"], "label": f"HƯỚNG {lot['facing'].upper()}",
+                      "sub": SUN_SUB.get(lot["facing"], ""), "lift_m": 3.6 * n_fl + 1.0}, glow_roads_until=tcur + 0.2)
+        keysB += [cam(tcur + 1.7, zh - 0.25, 56, -40), cam(tcur + d_b2, zh, 62, 50)]  # a 90° orbit round the house
         b1_local = tcur
-        sfx += [(b0 + tcur, "whoosh_air", 0.5), (b0 + tcur + 0.9, "sparkle", 0.3), (b0 + tcur + 1.5, "riser", 0.35), (b0 + tcur + 2.0, "shimmer", 0.3)]
+        sfx += [(b0 + tcur, "whoosh_air", 0.5), (b0 + tcur + 0.9, "sparkle", 0.3), (b0 + h_at - 0.1, "riser", 0.35)]             + [(b0 + h_at + j * 0.3 + 0.3, "click", 0.3) for j in range(n_fl)] + [(b0 + h_done, "boom", 0.35), (b0 + sun_at, "shimmer", 0.3)]
         tcur = nb(b0 + tcur + d_b2) - b0
         B["sun"]["until"] = tcur - 0.1  # the compass stays until the camera pulls out
-        keysB.append(cam(tcur, 19.5, 60, 34))
+        B["houses"][0]["fx_until"] = tcur - 0.2
+        B["focus"]["until"] = tcur - 0.3
+        keysB.append(cam(tcur, zh + 0.05, 62, 56))
     iso = gm.get("iso") or []
     if iso:
         lines_at["reach"] = b0 + tcur + 0.4
