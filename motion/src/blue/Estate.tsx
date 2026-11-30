@@ -7,7 +7,7 @@
 //               walls rise ("2D → 3D").
 // All full-screen. Lengths are metres; the 3D comps use a small perspective projector (no WebGL), so they render fast.
 import React from 'react';
-import {AbsoluteFill, continueRender, delayRender, Img, interpolate, OffthreadVideo, Sequence, spring, staticFile} from 'remotion';
+import {AbsoluteFill, continueRender, delayRender, getInputProps, Img, interpolate, OffthreadVideo, Sequence, spring, staticFile} from 'remotion';
 import {EASE_IN, EASE_OUT, exit, SANS, SERIF, T} from './theme';
 import {CL, lerp, P, useT} from './Vip';
 
@@ -15,22 +15,61 @@ const url = (s: string) => (s.startsWith('http') ? s : staticFile(s));
 const smooth = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 const fmt = (n: number, d = 1) => n.toLocaleString('vi-VN', {maximumFractionDigits: d, minimumFractionDigits: 0});
 const GOLD = '#FFC93C';
+// LOCATION REEL palettes: the whole reel (cards, roads, slab, spec sheet, prices, captions) follows reel_theme (input prop)
+const REEL_THEMES: Record<string, any> = {
+  gold: {line: '#FFE08A', road: '#FFD77A', roadCore: '#FFF3CF', slab: ['#FACD60', '#E2A03A'], wall: '#D9752A', wallEdge: '#B4561A', nameShadow: '#8C4614',
+    rib: ['#1D3A78', '#0F2150'], ribEdge: '#7FB2FF', ribGlow: 'rgba(110,170,255,0.45)', kick: 'rgba(220,232,255,0.92)', meta: '#FFD98A',
+    pin: ['#FFB04A', '#E0691C'], pinEdge: '#FFE2B8', frame: ['#FFF8E2', '#E9CF95', '#B8893F'], frameGlow: 'rgba(255,214,140,0.35)', point: '#C99A4E', dot: '#FFE7A6', dotGlow: '#FFC24D',
+    bg: ['#13306A', '#0A1A40', '#050B1E'], grid: 'rgba(110,160,255,0.07)', sweep: 'rgba(140,190,255,0.10)', kickTitle: '#9FC2FF',
+    card: ['rgba(40,90,200,0.85)', 'rgba(16,38,96,0.92)'], cardEdge: 'rgba(130,180,255,0.85)', cardGlow: 'rgba(90,150,255,0.5)', cardText: 'rgba(225,236,255,0.82)',
+    photoEdge: ['rgba(120,170,255,0.55)', 'rgba(40,80,170,0.35)'], photoGlow: 'rgba(90,150,255,0.45)',
+    plaque: ['#B98552', '#8A5A32', '#6E4527'], plaqueEdge: '#F3CF98', plaqueKick: '#FFE9C8',
+    old: ['#24407E', '#142A5C'], hot: ['#2B5BD6', '#12307E'], hotEdge: '#9CC3FF', hotGlow: 'rgba(110,170,255,0.6)', chev: '#9CC3FF', note: '#FFE08A',
+    digit: '#FFD45A', sun: '#FFB43C', sunCore: '#FFF1B8', compass: '#FFE7A6', iso: ['#22C55E', '#FACC15', '#F97316', '#EF4444']},
+  orange: {line: '#FF9A3D', road: '#FF8A2A', roadCore: '#FFE6CC', slab: ['#FFA24A', '#F0640F'], wall: '#B4410A', wallEdge: '#7E2C05', nameShadow: '#6E2604',
+    rib: ['#2B1709', '#140A04'], ribEdge: '#FF8A2A', ribGlow: 'rgba(255,128,32,0.5)', kick: 'rgba(255,224,196,0.92)', meta: '#FFB066',
+    pin: ['#FFA04A', '#E2500C'], pinEdge: '#FFD9B8', frame: ['#FFEEDD', '#FFB476', '#E0661A'], frameGlow: 'rgba(255,140,50,0.4)', point: '#E86A1C', dot: '#FFD0A0', dotGlow: '#FF8A2A',
+    bg: ['#3A1C0A', '#1C0D05', '#0A0402'], grid: 'rgba(255,150,80,0.07)', sweep: 'rgba(255,170,100,0.10)', kickTitle: '#FFB27A',
+    card: ['rgba(240,110,30,0.88)', 'rgba(110,38,8,0.94)'], cardEdge: 'rgba(255,180,120,0.9)', cardGlow: 'rgba(255,120,40,0.5)', cardText: 'rgba(255,232,214,0.86)',
+    photoEdge: ['rgba(255,160,90,0.65)', 'rgba(170,60,10,0.4)'], photoGlow: 'rgba(255,120,40,0.45)',
+    plaque: ['#FF9442', '#E0580E', '#A63A06'], plaqueEdge: '#FFD6AE', plaqueKick: '#FFF0E0',
+    old: ['#3A2418', '#22140C'], hot: ['#FF8A2A', '#C2470A'], hotEdge: '#FFD0A8', hotGlow: 'rgba(255,130,40,0.6)', chev: '#FFB27A', note: '#FFF0E0',
+    digit: '#FFA24A', sun: '#FF8A2A', sunCore: '#FFE6C8', compass: '#FFD0A0', iso: ['#FFE08A', '#FFA24A', '#F0640F', '#C23A06']},
+};
+const RT: any = (() => {
+  try {
+    return REEL_THEMES[(getInputProps() as any).reel_theme] || REEL_THEMES.gold;
+  } catch {
+    return REEL_THEMES.gold;
+  }
+})();
 
 // ================================================================ GeoMap
 type Cam = {t: number; u: number; v: number; z: number; tilt?: number; rot?: number};
+/** camera at time t: monotone cubic (Fritsch–Carlson) through the keys on every channel — the move keeps flowing through
+ * interior keys instead of stopping at each one, never overshoots, and eases in / out only at the first and last key. */
 function camAt(keys: Cam[], t: number): Required<Cam> {
-  const k = [...keys].sort((a, b) => a.t - b.t);
-  if (t <= k[0].t) return {tilt: 0, rot: 0, ...k[0]} as Required<Cam>;
-  for (let i = 0; i < k.length - 1; i++) {
-    const a = k[i], b = k[i + 1];
-    if (t <= b.t) {
-      const p = smooth((t - a.t) / Math.max(0.001, b.t - a.t));
-      return {t, u: a.u + (b.u - a.u) * p, v: a.v + (b.v - a.v) * p, z: a.z + (b.z - a.z) * p,
-        tilt: (a.tilt || 0) + ((b.tilt || 0) - (a.tilt || 0)) * p, rot: (a.rot || 0) + ((b.rot || 0) - (a.rot || 0)) * p};
-    }
+  const k = [...keys].sort((a, b) => a.t - b.t).map((c) => ({tilt: 0, rot: 0, ...c})) as Required<Cam>[];
+  if (k.length === 1 || t <= k[0].t) return {...k[0]};
+  const n = k.length - 1;
+  if (t >= k[n].t) return {...k[n]};
+  let i = 0;
+  while (i < n - 1 && t > k[i + 1].t) i++;
+  const out: any = {t};
+  for (const ch of ['u', 'v', 'z', 'tilt', 'rot'] as const) {
+    const slope = (j: number) => (k[j + 1][ch] - k[j][ch]) / Math.max(1e-6, k[j + 1].t - k[j].t);
+    const tan = (j: number) => {
+      if (j === 0 || j === n) return 0; // ease at both ends
+      const a = slope(j - 1), b = slope(j);
+      if (a * b <= 0) return 0;
+      const w1 = 2 * (k[j + 1].t - k[j].t) + (k[j].t - k[j - 1].t), w2 = (k[j + 1].t - k[j].t) + 2 * (k[j].t - k[j - 1].t);
+      return (w1 + w2) / (w1 / a + w2 / b);
+    };
+    const h = Math.max(1e-6, k[i + 1].t - k[i].t), s2 = (t - k[i].t) / h;
+    const h00 = 2 * s2 ** 3 - 3 * s2 ** 2 + 1, h10 = s2 ** 3 - 2 * s2 ** 2 + s2, h01 = -2 * s2 ** 3 + 3 * s2 ** 2, h11 = s2 ** 3 - s2 ** 2;
+    out[ch] = h00 * k[i][ch] + h10 * h * tan(i) + h01 * k[i + 1][ch] + h11 * h * tan(i + 1);
   }
-  const l = k[k.length - 1];
-  return {tilt: 0, rot: 0, ...l} as Required<Cam>;
+  return out as Required<Cam>;
 }
 const pathLen = (pts: number[][]) => pts.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
 /** point + heading at fraction f (0..1) along a polyline */
@@ -162,33 +201,33 @@ const AgencyPin: React.FC<{name: string; kicker?: string; icon?: string; tone?: 
 const PhotoPin: React.FC<{photo: string; name?: string; kicker?: string; meta?: string; p?: number; t?: number; w?: number; h?: number; leader?: number}> =
   ({photo, name, kicker, meta, p = 1, t = 0, w = 300, h = 210, leader = 46}) =>
     <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, p * 1.6), transform: `translateY(${(1 - p) * 30}px) scale(${0.85 + 0.15 * p})`, transformOrigin: '50% 100%'}}>
-      <div style={{padding: 7, borderRadius: 22, background: 'linear-gradient(160deg, #FFF8E2 0%, #E9CF95 45%, #B8893F 100%)',
-        boxShadow: '0 18px 40px rgba(0,0,0,0.55), 0 0 26px rgba(255,214,140,0.35)'}}>
+      <div style={{padding: 7, borderRadius: 22, background: `linear-gradient(160deg, ${RT.frame[0]} 0%, ${RT.frame[1]} 45%, ${RT.frame[2]} 100%)`,
+        boxShadow: `0 18px 40px rgba(0,0,0,0.55), 0 0 26px ${RT.frameGlow}`}}>
         <div style={{width: w, height: h, borderRadius: 16, overflow: 'hidden', position: 'relative'}}>
           <Img src={url(photo)} style={{width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${1.14 - 0.08 * Math.min(1, t / 4)})`}} />
           <div style={{position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(255,255,255,0.18) 0%, transparent 35%)'}} />
         </div>
       </div>
       {name ? <div style={{marginTop: -18, padding: kicker ? '6px 26px 8px' : '10px 26px', borderRadius: 12, textAlign: 'center', whiteSpace: 'nowrap',
-        background: 'linear-gradient(180deg, #1D3A78 0%, #0F2150 100%)', border: '2px solid #7FB2FF', boxShadow: '0 8px 20px rgba(0,0,0,0.5), 0 0 16px rgba(110,170,255,0.45)'}}>
-        {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 26, color: 'rgba(220,232,255,0.92)'}}>{kicker}</div> : null}
+        background: `linear-gradient(180deg, ${RT.rib[0]} 0%, ${RT.rib[1]} 100%)`, border: `2px solid ${RT.ribEdge}`, boxShadow: `0 8px 20px rgba(0,0,0,0.5), 0 0 16px ${RT.ribGlow}`}}>
+        {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 26, color: RT.kick}}>{kicker}</div> : null}
         <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 42, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.01em'}}>{name}</div>
-        {meta ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 30, color: '#FFD98A', marginTop: 2}}>{meta}</div> : null}
-      </div> : <svg width={36} height={22} viewBox="0 0 36 22" style={{marginTop: -1}}><polygon points="0,0 36,0 18,22" fill="#C99A4E" /></svg>}
-      <div style={{width: 2, height: leader * Math.min(1, p * 1.3), background: 'linear-gradient(#F4D58D, rgba(255,255,255,0.2))'}} />
-      <div style={{width: 20, height: 20, borderRadius: 99, background: '#FFE7A6', boxShadow: `0 0 0 ${6 + 5 * Math.abs(Math.sin(t * 3))}px rgba(255,200,90,0.35), 0 0 22px #FFC24D`}} />
+        {meta ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 30, color: RT.meta, marginTop: 2}}>{meta}</div> : null}
+      </div> : <svg width={36} height={22} viewBox="0 0 36 22" style={{marginTop: -1}}><polygon points="0,0 36,0 18,22" fill={RT.point} /></svg>}
+      <div style={{width: 2, height: leader * Math.min(1, p * 1.3), background: `linear-gradient(${RT.frame[1]}, rgba(255,255,255,0.2))`}} />
+      <div style={{width: 20, height: 20, borderRadius: 99, background: RT.dot, boxShadow: `0 0 0 ${6 + 5 * Math.abs(Math.sin(t * 3))}px ${RT.frameGlow}, 0 0 22px ${RT.dotGlow}`}} />
     </div>;
 /** IconPin — small orange teardrop with an icon + navy name label (kicker + NAME) beside it: the amenity pins of the listing reels */
 const IconPin: React.FC<{name: string; kicker?: string; icon?: string; p?: number}> = ({name, kicker, icon = 'pin', p = 1}) =>
   <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, p * 1.5), transform: `scale(${0.6 + 0.4 * p})`, transformOrigin: '50% 100%'}}>
     <div style={{padding: kicker ? '5px 18px 7px' : '8px 18px', borderRadius: 10, textAlign: 'center', whiteSpace: 'nowrap', marginBottom: 8,
-      background: 'linear-gradient(180deg, #1D3A78 0%, #0F2150 100%)', border: '1.5px solid #7FB2FF', boxShadow: '0 6px 16px rgba(0,0,0,0.5)'}}>
-      {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 22, color: 'rgba(220,232,255,0.92)'}}>{kicker}</div> : null}
+      background: `linear-gradient(180deg, ${RT.rib[0]} 0%, ${RT.rib[1]} 100%)`, border: `1.5px solid ${RT.ribEdge}`, boxShadow: '0 6px 16px rgba(0,0,0,0.5)'}}>
+      {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 22, color: RT.kick}}>{kicker}</div> : null}
       <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 34, color: '#fff', textTransform: 'uppercase'}}>{name}</div>
     </div>
     <svg width={50} height={64} viewBox="0 0 60 78" style={{filter: 'drop-shadow(0 5px 6px rgba(0,0,0,0.5))'}}>
-      <defs><linearGradient id="ipG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#FFB04A" /><stop offset="1" stopColor="#E0691C" /></linearGradient></defs>
-      <path d="M30 2C14.5 2 3 13.5 3 28c0 19 27 47 27 47s27-28 27-47C57 13.5 45.5 2 30 2z" fill="url(#ipG)" stroke="#FFE2B8" strokeWidth={2} />
+      <defs><linearGradient id="ipG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={RT.pin[0]} /><stop offset="1" stopColor={RT.pin[1]} /></linearGradient></defs>
+      <path d="M30 2C14.5 2 3 13.5 3 28c0 19 27 47 27 47s27-28 27-47C57 13.5 45.5 2 30 2z" fill="url(#ipG)" stroke={RT.pinEdge} strokeWidth={2} />
     </svg>
     <div style={{marginTop: -60, height: 44, display: 'flex', alignItems: 'center'}}><Icon24 name={icon} size={26} /></div>
     <div style={{marginTop: 12, width: 24, height: 8, borderRadius: 99, background: 'rgba(80,230,255,0.55)', boxShadow: '0 0 12px #5FE6FF'}} />
@@ -221,16 +260,24 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
     if (poi && poi.line) {
       const line = follow.reverse === false ? poi.line : [...poi.line].reverse(); // routes start at the site; default flies towards it
       const f = smooth(Math.min(1, (t - follow.from) / Math.max(0.1, follow.to - follow.from)));
-      const [u, v, hd] = along(line, f);
-      const [, , hd2] = along(line, Math.min(1, f + 0.04));
-      cam.u = u; cam.v = v; cam.z = follow.z ?? 17.5; cam.tilt = follow.tilt ?? 55;
-      cam.rot = -((hd + hd2) / 2) * 180 / Math.PI - 90;
+      const [u, v] = along(line, f);
+      let hx = 0, hy = 0; // heading = average direction over the road ahead (no jerks at every corner)
+      for (let m = 0; m < 8; m++) {
+        const [, , hd] = along(line, Math.min(1, f + m * 0.015));
+        hx += Math.cos(hd) * (8 - m); hy += Math.sin(hd) * (8 - m);
+      }
+      const frot = -Math.atan2(hy, hx) * 180 / Math.PI - 90;
+      const b = smooth(Math.min(1, (t - follow.from) / (follow.blend ?? 1.0))); // ease from the keyed camera into the flight
+      let dr = ((frot - cam.rot) % 360 + 540) % 360 - 180;
+      cam.u += (u - cam.u) * b; cam.v += (v - cam.v) * b;
+      cam.z += ((follow.z ?? 17.5) - cam.z) * b; cam.tilt += ((follow.tilt ?? 55) - cam.tilt) * b;
+      cam.rot += dr * b;
     }
   }
   if (handheld) { // a hand-held / drone drift so the map never moves like a machine
     const kk0 = 256 * scale * Math.pow(2, cam.z);
-    cam.u += ((Math.sin(t * 1.31) + 0.5 * Math.sin(t * 2.87 + 1.3)) * handheld * 6) / kk0;
-    cam.v += ((Math.sin(t * 1.07 + 2.1) + 0.5 * Math.sin(t * 3.11)) * handheld * 6) / kk0;
+    cam.u += ((Math.sin(t * 0.83) + 0.35 * Math.sin(t * 1.71 + 1.3)) * handheld * 6) / kk0; // slow drone drift, no buzz at 60 fps
+    cam.v += ((Math.sin(t * 0.67 + 2.1) + 0.35 * Math.sin(t * 1.93)) * handheld * 6) / kk0;
     cam.rot += Math.sin(t * 0.73) * handheld * 0.35;
     cam.tilt += Math.sin(t * 0.91 + 0.7) * handheld * 0.4;
   }
@@ -322,7 +369,7 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         {[...iso].reverse().map((band: any, i: number) => {
           const j = iso.length - 1 - i;
           const ip = lerp(t, iso_at + j * 0.45, iso_at + j * 0.45 + 0.8, 0, 1, EASE_IN);
-          const c = ['#22C55E', '#FACC15', '#F97316', '#EF4444'][j % 4];
+          const c = RT.iso[j % 4];
           return ip > 0 ? <g key={`iso${j}`} opacity={ip}>{band.polys.map((poly: number[][], m: number) =>
             <polygon key={m} points={poly.map((q) => `${X(q[0])},${Y(q[1])}`).join(' ')} fill={c} fillOpacity={0.2} stroke={c} strokeWidth={5} strokeOpacity={0.95} filter="url(#glow)" />)}</g> : null;
         })}
@@ -331,7 +378,7 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
       <svg width={PW} height={PH} style={{position: 'absolute', inset: 0, overflow: 'visible'}}>
         <defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" result="b" />
           <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
-          <linearGradient id="argT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FACD60" /><stop offset="1" stopColor="#E2A03A" /></linearGradient></defs>
+          <linearGradient id="argT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={RT.slab[0]} /><stop offset="1" stopColor={RT.slab[1]} /></linearGradient></defs>
         {areas.map((ar: any, i: number) => { // an administrative area (city / ward) lights up gold, rises as a slab with its name lying on it, then settles.
           // Drawn flat in this SVG with the roof shifted by the camera tilt (translateZ layers were mis-sorted by Chrome on big planes).
           if (!ar.ring || t < ar.at - 0.05) return null;
@@ -353,15 +400,15 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
           const c = centroid(top);
           const L = pathLen([...top, top[0]]);
           const fs = Math.max(36, Math.min(Math.min(bw, bh * 2.2) * (ar.name_size ?? 0.2), (0.92 * Math.max(bw, bh)) / (0.64 * Math.max(4, String(ar.name || '').length))));
-          const nameOp = lerp(t, ar.at + 0.35, ar.at + 0.9) * (1 - down);
+          const nameOp = lerp(t, ar.at + 0.35, ar.at + 0.9) * (1 - lerp(t, until - 0.35, until + 0.15)); // the name leaves before the dive blows it up
           return <g key={`ar${i}`}>
             {d > 0.5 ? walls.map((w) => <polygon key={`aw${w.k}`} points={`${w.a[0]},${w.a[1]} ${w.b[0]},${w.b[1]} ${w.b[0] + vx},${w.b[1] + vy} ${w.a[0] + vx},${w.a[1] + vy}`}
-              fill="#D9752A" fillOpacity={0.95 * (1 - down)} stroke="#B4561A" strokeOpacity={0.6 * (1 - down)} strokeWidth={1} />) : null}
+              fill={RT.wall} fillOpacity={0.95 * (1 - down)} stroke={RT.wallEdge} strokeOpacity={0.6 * (1 - down)} strokeWidth={1} />) : null}
             <polygon points={top.map((q) => q.join(',')).join(' ')} fill="url(#argT)" fillOpacity={alpha} />
             <polygon points={top.map((q) => q.join(',')).join(' ')} fill="none" stroke="#FFF6DC" strokeWidth={ar.edge ?? 5} strokeLinecap="round"
               strokeDasharray={ar.dotted === false ? `${L * up} ${L}` : '3 12'} opacity={(ar.keep ? 1 - down * 0.35 : 1 - down) * up} />
             {ar.name && nameOp > 0 ? <g transform={`translate(${c[0]},${c[1]}) rotate(${ar.name_rot ?? -22})`} opacity={nameOp}>
-              <text y={fs * 0.12} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={800} fontSize={fs} fill="#8C4614" fillOpacity={0.75}>{ar.name}</text>
+              <text y={fs * 0.12} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={800} fontSize={fs} fill={RT.nameShadow} fillOpacity={0.75}>{ar.name}</text>
               <text y={-fs * 0.02} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={800} fontSize={fs} fill="#FFFFFF">{ar.name}</text>
             </g> : null}
           </g>;
@@ -387,14 +434,14 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
           const fa = lerp(t, sun.at + 0.9, sun.at + 1.5, 0, 1, (x) => smooth(x));
           const head = P(fb, R * 1.02), hl = P(fb - 9, R * 0.86), hr = P(fb + 9, R * 0.86);
           return <g opacity={sp}>
-            <circle cx={cx} cy={cy} r={R} fill="rgba(8,16,34,0.42)" stroke="#FFE7A6" strokeOpacity={0.85} strokeWidth={3} strokeDasharray="3 11" strokeLinecap="round" />
-            <circle cx={cx} cy={cy} r={R * 0.55} fill="none" stroke="#FFE7A6" strokeOpacity={0.3} strokeWidth={2} />
-            {[...Array(16)].map((_, j) => { const a = P(j * 22.5, R * (j % 4 === 0 ? 0.86 : 0.93)), b2 = P(j * 22.5, R); return <line key={`tk${j}`} x1={a[0]} y1={a[1]} x2={b2[0]} y2={b2[1]} stroke="#FFE7A6" strokeOpacity={0.8} strokeWidth={j % 4 === 0 ? 4 : 2} />; })}
+            <circle cx={cx} cy={cy} r={R} fill="rgba(8,10,16,0.42)" stroke={RT.compass} strokeOpacity={0.85} strokeWidth={3} strokeDasharray="3 11" strokeLinecap="round" />
+            <circle cx={cx} cy={cy} r={R * 0.55} fill="none" stroke={RT.compass} strokeOpacity={0.3} strokeWidth={2} />
+            {[...Array(16)].map((_, j) => { const a = P(j * 22.5, R * (j % 4 === 0 ? 0.86 : 0.93)), b2 = P(j * 22.5, R); return <line key={`tk${j}`} x1={a[0]} y1={a[1]} x2={b2[0]} y2={b2[1]} stroke={RT.compass} strokeOpacity={0.8} strokeWidth={j % 4 === 0 ? 4 : 2} />; })}
             {['B', 'Đ', 'N', 'T'].map((c, j) => { const q = P(j * 90, R * 1.13); return <text key={`cd${j}`} x={q[0]} y={q[1]} fill={j === 0 ? '#FF6B6B' : '#FFFFFF'} fontFamily="BVP, sans-serif" fontWeight={800} fontSize={R * 0.13} textAnchor="middle" dominantBaseline="middle">{c}</text>; })}
-            <polyline points={arc.map((q) => q.join(',')).join(' ')} fill="none" stroke="#FFB43C" strokeWidth={R * 0.035} strokeLinecap="round" strokeDasharray={`${L * ap} ${L}`} filter="url(#glow)" />
+            <polyline points={arc.map((q) => q.join(',')).join(' ')} fill="none" stroke={RT.sun} strokeWidth={R * 0.035} strokeLinecap="round" strokeDasharray={`${L * ap} ${L}`} filter="url(#glow)" />
             {ap > 0.05 ? <g>
-              <circle cx={sunP[0]} cy={sunP[1]} r={R * 0.11} fill="#FFD25A" opacity={0.35} filter="url(#glow)" />
-              <circle cx={sunP[0]} cy={sunP[1]} r={R * 0.06} fill="#FFF1B8" stroke="#FFB43C" strokeWidth={3} />
+              <circle cx={sunP[0]} cy={sunP[1]} r={R * 0.11} fill={RT.sun} opacity={0.35} filter="url(#glow)" />
+              <circle cx={sunP[0]} cy={sunP[1]} r={R * 0.06} fill={RT.sunCore} stroke={RT.sun} strokeWidth={3} />
             </g> : null}
             {fa > 0 ? <g opacity={fa}>
               <line x1={base[0]} y1={base[1]} x2={base[0] + (tip[0] - base[0]) * fa} y2={base[1] + (tip[1] - base[1]) * fa} stroke="#FFFFFF" strokeWidth={R * 0.04} strokeLinecap="round" />
@@ -423,8 +470,8 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
             const pts = sg.map((q) => [X(q[0]), Y(q[1])]);
             const L = pathLen(pts), d = pts.map((q) => q.join(',')).join(' ');
             return <g key={j}>
-              <polyline points={d} fill="none" stroke="#FFD77A" strokeOpacity={0.55} strokeWidth={20 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * gp} ${L}`} filter="url(#glow)" />
-              <polyline points={d} fill="none" stroke="#FFF3CF" strokeWidth={8 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * gp} ${L}`} />
+              <polyline points={d} fill="none" stroke={RT.road} strokeOpacity={0.55} strokeWidth={20 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * gp} ${L}`} filter="url(#glow)" />
+              <polyline points={d} fill="none" stroke={RT.roadCore} strokeWidth={8 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * gp} ${L}`} />
             </g>;
           })}</g>;
         }) : null}
@@ -620,8 +667,10 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         const p0 = spring({frame: frame - cat(rr) * fps, fps, config: {damping: 12, stiffness: 160, mass: 0.6}});
         const nx = pin_focus && agency ? routes[i + 1] : null;
         const q = nx ? lerp(t, cat(nx) - 0.25, cat(nx) + 0.05) : 0;
-        const p = p0 * (1 - q);
-        if (q > 0.98) return chip(X(poi.u), Y(poi.v), 1, poi.label ?? poi.name, `pc${i}`);
+        const fq = follow ? lerp(t, follow.from, follow.from + 0.4) : 0;
+        const p = p0 * (1 - q) * (1 - fq);
+        if (fq >= 1) return null;
+        if (q > 0.98) return chip(X(poi.u), Y(poi.v), 1 - fq, poi.label ?? poi.name, `pc${i}`);
         return p > 0.01 ? <React.Fragment key={`prf${i}`}>{q > 0 ? chip(X(poi.u), Y(poi.v), q, poi.label ?? poi.name, `pc${i}`) : null}{label(X(poi.u), Y(poi.v), p, card(lux ? (poi.label ?? poi.name) : `${poi.icon || '📍'} ${poi.label ?? poi.name}`, poi.km ? `${fmt(poi.km)} km · ~${poi.min} phút` : `${fmt(poi.km_air)} km`, false, rr.icon || poi.glyph,
           (pin_style === 'glass' || pin_style === 'photo') ? poi.kicker : (poi.km ? `~${poi.min} phút · ${fmt(poi.km)} km` : undefined), poi.photo,
           poi.km ? `~${poi.min} phút · ${fmt(poi.km)} km` : undefined), `pr${i}`, rr.dx || 0, rr.dy || 0)}</React.Fragment> : null;
@@ -646,7 +695,7 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         const R = (sun.r || 1.6e-6) * k, fb = sun.facing || 0;
         const q = [X(site.u) + Math.sin((fb * Math.PI) / 180) * R * 1.05, Y(site.v) - Math.cos((fb * Math.PI) / 180) * R * 1.05];
         return label(q[0], q[1], lp, <div style={{padding: '12px 30px 14px', borderRadius: 16, textAlign: 'center', whiteSpace: 'nowrap',
-          background: 'linear-gradient(180deg, #B98552 0%, #7A4B2B 100%)', border: '2px solid #F3CF98', boxShadow: '0 12px 30px rgba(0,0,0,0.55)'}}>
+          background: `linear-gradient(180deg, ${RT.plaque[0]} 0%, ${RT.plaque[2]} 100%)`, border: `2px solid ${RT.plaqueEdge}`, boxShadow: '0 12px 30px rgba(0,0,0,0.55)'}}>
           <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 44, color: '#FFF6E6', letterSpacing: '0.02em'}}>{sun.label}</div>
           {sun.sub ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 28, color: '#FFE2B8'}}>{sun.sub}</div> : null}
         </div>, 'sunl');
@@ -657,7 +706,7 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         const side = j % 3; // 0: left edge, 1: right edge, 2: top — labels of nested bands never stack
         const score = (q: number[]) => (side === 0 ? X(q[0]) : side === 1 ? -X(q[0]) : Y(q[1]));
         const top = band.polys[0].reduce((m: number[], q: number[]) => (score(q) < score(m) ? q : m), band.polys[0][0]);
-        const c = ['#22C55E', '#FACC15', '#F97316', '#EF4444'][j % 4];
+        const c = RT.iso[j % 4];
         return label(X(top[0]), Y(top[1]), lp, <div style={{padding: '8px 22px', borderRadius: 99, whiteSpace: 'nowrap', background: 'rgba(8,14,28,0.85)',
           border: `3px solid ${c}`, color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 36, boxShadow: `0 0 18px ${c}88`}}>🚗 {fmt(band.min, 0)} PHÚT</div>, `isl${j}`);
       }) : null}
@@ -691,7 +740,7 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         if (lp * lq <= 0.01 || !gr.label_at || !gr.name || !glow_labels) return null;
         return <div key={`grl${i}`} style={{position: 'absolute', left: X(gr.label_at[0]), top: Y(gr.label_at[1]), opacity: lp * lq,
           transform: `translate(-50%,-50%) ${counter} scale(${(0.7 + 0.3 * lp) * pin_scale * (gr.scale || 1)})`, whiteSpace: 'nowrap', padding: '8px 22px', borderRadius: 10,
-          background: 'linear-gradient(180deg, #1D3A78 0%, #0F2150 100%)', border: '2px solid #7FB2FF', color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 30,
+          background: `linear-gradient(180deg, ${RT.rib[0]} 0%, ${RT.rib[1]} 100%)`, border: `2px solid ${RT.ribEdge}`, color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 30,
           letterSpacing: '0.04em', textTransform: 'uppercase', boxShadow: '0 8px 18px rgba(0,0,0,0.5)', fontSize: 38}}>{gr.name}</div>;
       }) : null}
       {photo_pin && photo_pin.src && t >= (photo_pin.at ?? 0) ? (() => { // the house photo floating over the plot for the whole shot
@@ -1831,16 +1880,16 @@ export const SpecSheet: React.FC<P> = ({duration, photo, rows = [], price, title
   const pp = spring({frame: frame - pAt * fps, fps, config: {damping: 11, stiffness: 150, mass: 0.7}});
   const pr = typeof price === 'string' ? {value: price} : price;
   const sweep = ((t * 0.35) % 1.6) - 0.3;
-  return <AbsoluteFill style={{opacity: o, background: 'radial-gradient(ellipse at 40% 30%, #13306A 0%, #0A1A40 45%, #050B1E 100%)', overflow: 'hidden'}}>
-    <AbsoluteFill style={{backgroundImage: 'linear-gradient(rgba(110,160,255,0.07) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(110,160,255,0.07) 1.5px, transparent 1.5px)',
+  return <AbsoluteFill style={{opacity: o, background: `radial-gradient(ellipse at 40% 30%, ${RT.bg[0]} 0%, ${RT.bg[1]} 45%, ${RT.bg[2]} 100%)`, overflow: 'hidden'}}>
+    <AbsoluteFill style={{backgroundImage: `linear-gradient(${RT.grid} 1.5px, transparent 1.5px), linear-gradient(90deg, ${RT.grid} 1.5px, transparent 1.5px)`,
       backgroundSize: '60px 60px', transform: `translateY(${-t * 12}px)`}} />
-    <AbsoluteFill style={{background: `linear-gradient(115deg, transparent ${sweep * 100 - 12}%, rgba(140,190,255,0.10) ${sweep * 100}%, transparent ${sweep * 100 + 12}%)`}} />
+    <AbsoluteFill style={{background: `linear-gradient(115deg, transparent ${sweep * 100 - 12}%, ${RT.sweep} ${sweep * 100}%, transparent ${sweep * 100 + 12}%)`}} />
     {title ? <div style={{position: 'absolute', top: H * 0.12, left: 0, right: 0, textAlign: 'center', opacity: lerp(t, 0.1, 0.5), transform: `translateY(${(1 - lerp(t, 0.1, 0.5)) * 20}px)`}}>
-      {kicker ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 30, letterSpacing: '0.22em', color: '#9FC2FF', textTransform: 'uppercase'}}>{kicker}</div> : null}
+      {kicker ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 30, letterSpacing: '0.22em', color: RT.kickTitle, textTransform: 'uppercase'}}>{kicker}</div> : null}
       <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 66, color: '#fff', letterSpacing: '-0.01em', textTransform: 'uppercase', marginTop: 6}}>{title}</div>
     </div> : null}
     {photo ? <div style={{position: 'absolute', left: W * 0.065, top: y0, width: W * 0.36, height: photoH, borderRadius: 24, padding: 8,
-      background: 'linear-gradient(160deg, rgba(120,170,255,0.55), rgba(40,80,170,0.35))', boxShadow: '0 0 40px rgba(90,150,255,0.45), 0 30px 60px rgba(0,0,0,0.55)',
+      background: `linear-gradient(160deg, ${RT.photoEdge[0]}, ${RT.photoEdge[1]})`, boxShadow: `0 0 40px ${RT.photoGlow}, 0 30px 60px rgba(0,0,0,0.55)`,
       opacity: Math.min(1, ph * 1.4), transform: `translateY(${(1 - ph) * 80}px)`}}>
       <div style={{width: '100%', height: '100%', borderRadius: 18, overflow: 'hidden', border: '1.5px solid rgba(200,225,255,0.7)'}}>
         {/\.(mp4|webm|mov)$/i.test(photo) ? <OffthreadVideo src={url(photo)} muted style={{width: '100%', height: '100%', objectFit: 'cover'}} />
@@ -1852,21 +1901,21 @@ export const SpecSheet: React.FC<P> = ({duration, photo, rows = [], price, title
       const left = photo ? W * 0.47 : W * 0.1, width = photo ? W * 0.47 : W * 0.8;
       const vs = Math.min(44, ((width - cardH * 0.52 - 110) / Math.max(8, String(r.v).length)) * 1.6);
       return <div key={i} style={{position: 'absolute', left, top: y0 + i * (cardH + gap), width, height: cardH, borderRadius: 26, display: 'flex', alignItems: 'center', gap: 22,
-        padding: '0 26px', background: 'linear-gradient(135deg, rgba(40,90,200,0.85) 0%, rgba(16,38,96,0.92) 100%)', border: '2px solid rgba(130,180,255,0.85)',
-        boxShadow: `0 0 ${18 + 10 * q}px rgba(90,150,255,0.5), inset 0 1px 0 rgba(255,255,255,0.25)`, opacity: Math.min(1, q * 1.5), transform: `translateX(${(1 - q) * 160}px)`}}>
+        padding: '0 26px', background: `linear-gradient(135deg, ${RT.card[0]} 0%, ${RT.card[1]} 100%)`, border: `2px solid ${RT.cardEdge}`,
+        boxShadow: `0 0 ${18 + 10 * q}px ${RT.cardGlow}, inset 0 1px 0 rgba(255,255,255,0.25)`, opacity: Math.min(1, q * 1.5), transform: `translateX(${(1 - q) * 160}px)`}}>
         <div style={{width: cardH * 0.52, height: cardH * 0.52, flex: 'none', borderRadius: 18, display: 'grid', placeItems: 'center', background: 'rgba(255,255,255,0.12)',
           border: '1.5px solid rgba(200,225,255,0.5)'}}><Icon24 name={r.icon || 'check'} size={cardH * 0.28} /></div>
         <div style={{display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0}}>
-          <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 25, color: 'rgba(225,236,255,0.82)'}}>{r.k}</div>
+          <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 25, color: RT.cardText}}>{r.k}</div>
           <div style={{fontFamily: SANS, fontWeight: 800, fontSize: vs, color: '#fff', textTransform: 'uppercase', whiteSpace: 'nowrap', letterSpacing: '0.005em'}}>{r.v}</div>
         </div>
       </div>;
     })}
     {pr && pr.value ? <div style={{position: 'absolute', left: 0, right: 0, top: y0 + photoH + 70, display: 'flex', justifyContent: 'center'}}>
-      <div style={{padding: '18px 56px 22px', borderRadius: 20, textAlign: 'center', background: 'linear-gradient(180deg, #B98552 0%, #8A5A32 60%, #6E4527 100%)',
-        border: '2px solid #F3CF98', boxShadow: '0 20px 44px rgba(0,0,0,0.55), 0 0 30px rgba(255,190,110,0.35)', opacity: Math.min(1, pp * 1.4),
+      <div style={{padding: '18px 56px 22px', borderRadius: 20, textAlign: 'center', background: `linear-gradient(180deg, ${RT.plaque[0]} 0%, ${RT.plaque[1]} 60%, ${RT.plaque[2]} 100%)`,
+        border: `2px solid ${RT.plaqueEdge}`, boxShadow: `0 20px 44px rgba(0,0,0,0.55), 0 0 30px ${RT.frameGlow}`, opacity: Math.min(1, pp * 1.4),
         transform: `scale(${0.6 + 0.4 * pp})`, position: 'relative', overflow: 'hidden'}}>
-        {pr.kicker ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 24, letterSpacing: '0.16em', color: '#FFE9C8', textTransform: 'uppercase'}}>{pr.kicker}</div> : null}
+        {pr.kicker ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 24, letterSpacing: '0.16em', color: RT.plaqueKick, textTransform: 'uppercase'}}>{pr.kicker}</div> : null}
         <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 84, lineHeight: 1.05, textTransform: 'uppercase', ...metalText(METAL.ivory)}}>{pr.value}</div>
         <div style={{position: 'absolute', top: 0, bottom: 0, width: 120, left: `${(((t - pAt) * 0.8) % 1.4) * 100 - 20}%`, transform: 'skewX(-20deg)',
           background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent)'}} />
@@ -1886,13 +1935,13 @@ export const PriceCompare: React.FC<P> = ({duration, old: oldP = {k: 'Giá thị
   const x = lerp(t, at + 0.55, at + 1.0);
   const b = spring({frame: frame - (at + 1.2) * fps, fps, config: {damping: 10, stiffness: 150, mass: 0.7}});
   const box = (pp: number, d: any, hot: boolean) => <div style={{width: W * 0.34, padding: '22px 10px 26px', borderRadius: 20, textAlign: 'center', position: 'relative',
-    background: hot ? 'linear-gradient(180deg, #2B5BD6 0%, #12307E 100%)' : 'linear-gradient(180deg, #24407E 0%, #142A5C 100%)',
-    border: hot ? '3px solid #9CC3FF' : '2px solid rgba(150,180,240,0.6)', boxShadow: hot ? '0 0 36px rgba(110,170,255,0.6), 0 20px 40px rgba(0,0,0,0.5)' : '0 16px 30px rgba(0,0,0,0.5)',
+    background: hot ? `linear-gradient(180deg, ${RT.hot[0]} 0%, ${RT.hot[1]} 100%)` : `linear-gradient(180deg, ${RT.old[0]} 0%, ${RT.old[1]} 100%)`,
+    border: hot ? `3px solid ${RT.hotEdge}` : '2px solid rgba(255,255,255,0.35)', boxShadow: hot ? `0 0 36px ${RT.hotGlow}, 0 20px 40px rgba(0,0,0,0.5)` : '0 16px 30px rgba(0,0,0,0.5)',
     opacity: Math.min(1, pp * 1.5), transform: `scale(${0.7 + 0.3 * pp})`}}>
     <div style={{display: 'flex', justifyContent: 'center'}}><Icon24 name="money" size={40} /></div>
-    <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 26, color: 'rgba(225,236,255,0.85)', marginTop: 6}}>{d.k}</div>
+    <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 26, color: 'rgba(255,255,255,0.85)', marginTop: 6}}>{d.k}</div>
     <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 76, lineHeight: 1.05, color: '#fff'}}>{d.v}</div>
-    {d.note ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 28, color: '#FFE08A'}}>{d.note}</div> : null}
+    {d.note ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 28, color: RT.note}}>{d.note}</div> : null}
   </div>;
   const x1 = x < 0.5 ? x * 2 : 1, x2 = x < 0.5 ? 0 : (x - 0.5) * 2;
   return <AbsoluteFill style={{opacity: o, pointerEvents: 'none'}}>
@@ -1903,7 +1952,7 @@ export const PriceCompare: React.FC<P> = ({duration, old: oldP = {k: 'Giá thị
           {x1 > 0 ? <line x1={10} y1={12} x2={10 + 80 * x1} y2={12 + 76 * x1} stroke="#FF3B3B" strokeWidth={9} strokeLinecap="round" vectorEffect="non-scaling-stroke" /> : null}
           {x2 > 0 ? <line x1={90} y1={12} x2={90 - 80 * x2} y2={12 + 76 * x2} stroke="#FF3B3B" strokeWidth={9} strokeLinecap="round" vectorEffect="non-scaling-stroke" /> : null}
         </svg></div>
-      <div style={{display: 'flex', gap: 2, opacity: a}}>{[0, 1, 2].map((i) => <div key={i} style={{fontFamily: SANS, fontWeight: 800, fontSize: 64, color: '#9CC3FF',
+      <div style={{display: 'flex', gap: 2, opacity: a}}>{[0, 1, 2].map((i) => <div key={i} style={{fontFamily: SANS, fontWeight: 800, fontSize: 64, color: RT.chev,
         opacity: 0.3 + 0.7 * Math.max(0, Math.sin(t * 5 - i * 0.8))}}>›</div>)}</div>
       {box(b, newP, true)}
     </div>
@@ -1923,7 +1972,7 @@ export const ReelCaption: React.FC<P> = ({chunks = [], y = 0.7, size = 60}) => {
     <div style={{position: 'absolute', left: W * 0.06, right: W * 0.06, top: H * (c.y ?? y), transform: `translateY(-50%) scale(${0.92 + 0.08 * p})`, opacity: p,
       textAlign: 'center', fontFamily: SANS, fontWeight: 800, fontSize: size, lineHeight: 1.18, color: '#fff',
       textShadow: '0 0 3px rgba(0,0,0,0.95), 0 3px 10px rgba(0,0,0,0.85), 0 0 26px rgba(0,0,0,0.6)'}}>
-      {String(c.text).split(' ').map((w: string, i: number) => <span key={i} style={/\d/.test(w) ? {color: '#FFD45A'} : undefined}>{w}{' '}</span>)}
+      {String(c.text).split(' ').map((w: string, i: number) => <span key={i} style={/\d/.test(w) ? {color: RT.digit} : undefined}>{w}{' '}</span>)}
     </div>
   </AbsoluteFill>;
 };
@@ -1933,19 +1982,25 @@ export const ReelCaption: React.FC<P> = ({chunks = [], y = 0.7, size = 60}) => {
  * its own clock), layers [{comp, at, dur, props}] sit on top (PriceCompare, StatTitle…), flashes [t] = short white flashes
  * on the big cuts, badge {text, sub} = a small brand plate top-left.
  */
-export const LocationReel: React.FC<P> = ({scenes = [], layers = [], flashes = [], badge}) => {
+export const LocationReel: React.FC<P> = ({scenes = [], layers = [], flashes = [], badge, xfade = 0.6}) => {
   const {fps, t, H} = useT();
-  const seq = (it: any, i: number, key: string) => {
+  const seq = (it: any, i: number, key: string, list: any[]) => {
     const C = ESTATE_COMPS[it.comp];
     if (!C) return null;
-    return <Sequence key={key + i} from={Math.round(it.at * fps)} durationInFrames={Math.max(1, Math.round(it.dur * fps))} layout="absolute-fill">
-      <C {...(it.props || {})} duration={it.dur} />
+    // scenes overlap by xfade: the next one dissolves in over this one (no dip to black, no white flash)
+    const ext = key === 's' && i < list.length - 1 ? xfade : 0;
+    const fadeIn = key === 's' && i > 0 ? xfade : 0;
+    const d = it.dur + ext;
+    const local = t - it.at;
+    const op = fadeIn ? Math.min(1, Math.max(0, local / fadeIn)) : 1;
+    return <Sequence key={key + i} from={Math.round(it.at * fps)} durationInFrames={Math.max(1, Math.round(d * fps))} layout="absolute-fill">
+      <AbsoluteFill style={{opacity: op * op * (3 - 2 * op)}}><C {...(it.props || {})} duration={d} /></AbsoluteFill>
     </Sequence>;
   };
   const fl = flashes.reduce((m: number, f: number) => Math.max(m, Math.abs(t - f) < 0.12 ? 1 - Math.abs(t - f) / 0.12 : 0), 0);
   return <AbsoluteFill style={{background: '#000'}}>
-    {scenes.map((s: any, i: number) => seq(s, i, 's'))}
-    {layers.map((s: any, i: number) => seq(s, i, 'l'))}
+    {scenes.map((s: any, i: number) => seq(s, i, 's', scenes))}
+    {layers.map((s: any, i: number) => seq(s, i, 'l', layers))}
     {fl > 0 ? <AbsoluteFill style={{background: '#fff', opacity: fl * 0.8}} /> : null}
     {badge ? <div style={{position: 'absolute', top: H * 0.05, left: 50, display: 'flex', flexDirection: 'column', padding: '10px 22px', borderRadius: 14,
       background: 'rgba(6,12,26,0.6)', border: '1px solid rgba(255,255,255,0.18)'}}>

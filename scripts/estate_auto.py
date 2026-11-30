@@ -24,7 +24,9 @@ listing.json (everything but the address is optional):
   "facing": "Đông Nam",                                     # else guessed from the nearest road (the house faces it)
   "reach": "iso" | "none",                                  # 5/10/15-minute drive areas (OSRM), "iso_min": [5, 10, 15]
   "plans": [{"image": "qh.jpg", "points": [[px, py, lat, lon] x4]}],   # planning map laid on the satellite (geo.py)
-  "parallax": true, "captions": true, "buildings_m": 320
+  "parallax": true, "captions": true, "buildings_m": 320,
+  "theme": "gold" | "orange",                               # brand colour of the whole reel
+  "fps": 60                                                 # 60 = smooth map moves on phones (render ~2x longer); 30 = faster
 }
 
 What it does (all free data, cached): Nominatim (address, ward + city boundaries), Overpass (amenities, main roads,
@@ -275,7 +277,7 @@ def bbox(pts: list[list[float]]):
     return min(us), min(vs), max(us), max(vs)
 
 
-def road_plates(vector: dict, su: float, sv: float, mpu: float, n: int = 4, clip_m: float = 1300) -> list[dict]:
+def road_plates(vector: dict, su: float, sv: float, mpu: float, n: int = 4, clip_m: float = 1300, avoid: list | None = None) -> list[dict]:
     groups: dict[str, list] = {}
     for r in vector.get("roads", []):
         if not (r.get("major") and r.get("name")):
@@ -301,7 +303,8 @@ def road_plates(vector: dict, su: float, sv: float, mpu: float, n: int = 4, clip
         allp = [q for sg in kept for q in sg]
         dmin = min(dist(q) for q in allp)
         far = [q for q in allp if 220 <= dist(q) <= 750] or allp
-        lab = min(far, key=lambda q: abs(dist(q) - 460))
+        clear = lambda q: min([math.hypot(q[0] - a[0], q[1] - a[1]) * mpu for a in (avoid or [])] or [1e9])
+        lab = min(far, key=lambda q: abs(dist(q) - 460) + max(0.0, 220 - clear(q)) * 4)  # plates keep ~220 m from the pins
         out.append({"name": name, "segs": kept, "label_at": lab, "d": dmin})
     out.sort(key=lambda x: x["d"])
     # spread the plates: skip a road whose plate sits within 160 m of an earlier one
@@ -448,7 +451,7 @@ def gather(cfg: dict, out: Path) -> dict:
     gm = geo.build(spec, out / "geo", W, H)
     for p, gp in zip(pois, gm["pois"]):
         gp.update({"kicker": p["_kicker"], "glyph": p["_icon"], "photo": p["_photo"], "label": p["_label"]})
-    plates = road_plates(gm.get("vector", {}), su, sv, mpu)
+    plates = road_plates(gm.get("vector", {}), su, sv, mpu, avoid=[[p["u"], p["v"]] for p in gm["pois"] if not p.get("line")])
     print(f"[đường] {', '.join(p['name'] for p in plates) or '(OSM không có tên đường lớn quanh đây)'}")
     width = num_in(cfg.get("specs"), ("mặt tiền", "ngang"), r"(\d+(?:[.,]\d+)?)\s*m", 5.0)
     depth = num_in(cfg.get("specs"), ("dài", "sâu", "diện tích"), r"x\s*(\d+(?:[.,]\d+)?)", 18.0)
@@ -602,23 +605,33 @@ def tts_line(text: str, wav: Path, vcfg: dict, root: Path) -> float:
     return float(r.stdout.strip() or 0)
 
 
-def chunks_for(text: str, t0: float, dur: float, maxc: int = 26) -> list[dict]:
-    words, cur, parts = text.split(), [], []
-    for w in words:
-        if cur and len(" ".join(cur + [w])) > maxc:
-            parts.append(" ".join(cur))
-            cur = []
-        cur.append(w)
-        if w.endswith((",", ".")) and len(" ".join(cur)) > maxc * 0.45:
-            parts.append(" ".join(cur))
-            cur = []
-    if cur:
-        parts.append(" ".join(cur))
-    tot = sum(len(p) for p in parts) or 1
+THEME_LINE = {"gold": ("#FFE08A", "rgba(255,201,60,0.25)"), "orange": ("#FF9A3D", "rgba(255,138,42,0.28)")}
+
+
+def chunks_for(text: str, t0: float, dur: float, maxc: int = 30) -> list[dict]:
+    """caption lines that follow the phrasing: split on , . ; first, then long clauses into balanced word groups"""
+    clauses = [c.strip() for c in re.split(r"(?<=[,.;])\s+", text) if c.strip()]
+    parts = []
+    for c in clauses:
+        words = c.split()
+        if len(c) <= maxc:
+            parts.append(c)
+            continue
+        n = math.ceil(len(c) / maxc)
+        per = math.ceil(len(words) / n)
+        for i in range(0, len(words), per):
+            parts.append(" ".join(words[i:i + per]))
+    merged = []  # a tiny tail ("máy") joins the previous line
+    for q in parts:
+        if merged and len(q) < 9 and len(merged[-1]) + len(q) < maxc + 8:
+            merged[-1] += " " + q
+        else:
+            merged.append(q)
+    tot = sum(len(q) for q in merged) or 1
     out, t = [], t0
-    for p in parts:
-        d = dur * len(p) / tot
-        out.append({"t0": round(t, 3), "t1": round(t + d, 3), "text": p.rstrip(",.- ").rstrip(" -")})
+    for q in merged:
+        d = dur * len(q) / tot
+        out.append({"t0": round(t, 3), "t1": round(t + d, 3), "text": q.rstrip(",.;- ").rstrip(" -")})
         t += d
     return out
 
@@ -633,8 +646,9 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     credit = gm["credit"] + (" · Ảnh địa điểm: Wikimedia Commons" if ctx["credits"] else "")
     base = {k: gm[k] for k in ("levels", "site", "pois", "scale", "mpu") if k in gm}
     vec = gm.get("vector", {})
+    line_c, fill_c = THEME_LINE.get(cfg.get("theme", "gold"), THEME_LINE["gold"])
     base.update({"credit": credit, "look": "agency", "clean": True, "clean_dim": 0.8, "compass": False, "pin_style": "photo", "pin_scale": 0.95,
-                 "handheld": 0.45, "vector": {"roads": [], "water": [], "parks": [], "rivers": vec.get("rivers", []), "buildings": vec.get("buildings", [])}})
+                 "handheld": 0.3, "color": line_c, "fill": fill_c, "vector": {"roads": [], "water": [], "parks": [], "rivers": vec.get("rivers", []), "buildings": vec.get("buildings", [])}})
     house = str((root / cfg["photo"]).resolve()) if cfg.get("photo") else None
     cam = lambda t, z, tilt=0, rot=0, du=0.0, dv=0.0: {"t": round(t, 3), "u": su + du, "v": sv + dv, "z": z, "tilt": tilt, "rot": rot}
     routes = [p for p in gm["pois"] if p.get("line")]
@@ -653,9 +667,9 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     keys = [cam(0, zc - 0.4, 0, 0, wu, wv), cam(1.9, zc + 0.25, 0, 0, wu, wv), cam(4.3, zw, 22, -6, wu, wv), cam(a1, zw + 0.45, 30, -10, wu * 0.25, wv * 0.25)]
     A = dict(base, clouds_until=1.7,
              areas=([{"ring": ctx["city_ring"], "name": ctx["city_label"], "at": 0.5, "until": 2.5, "lift": 0.025, "name_size": 0.11, "name_rot": -12}] if ctx["city_ring"] else [])
-             + ([{"ring": ctx["ward_ring"], "name": ctx["ward_name"].upper(), "at": 2.9, "until": a1 - 1.0, "lift": 0.12, "keep": True, "name_size": 0.17}] if ctx["ward_ring"] else []))
+             + ([{"ring": ctx["ward_ring"], "name": ctx["ward_name"].upper(), "at": 2.9, "until": a1 - 2.0, "lift": 0.12, "keep": True, "name_size": 0.17}] if ctx["ward_ring"] else []))
     sfx += [(0.0, "whoosh_air", 0.5), (0.5, "sparkle", 0.35), (2.6, "whoosh", 0.45), (2.95, "boom", 0.4), (a1 - 1.3, "pop", 0.5)]
-    ppin_at = a1 - 1.3
+    ppin_at = a1 - 1.0
     a_end = a1
     if routes:
         mu, mv = (lb[0] + lb[2]) / 2 - su, (lb[1] + lb[3]) / 2 - sv
@@ -663,9 +677,9 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
         step = max(1.7, (dur("routes") + 0.2) / len(routes))
         rts = [{"name": p["name"], "at": round(nb(a1 + 0.5 + i * step), 3), "dur": 1.4} for i, p in enumerate(routes)]
         f0 = nb(max(rts[-1]["at"] + 2.0, a1 + 0.3 + dur("routes") + 0.2))
-        f1 = f0 + 3.2
+        f1 = f0 + 3.8
         keys += [cam(a1 + 1.1, ctx["z_routes"], 26, 4, mu, mv), cam(f0, ctx["z_routes"] + 0.2, 30, 8, mu, mv)]
-        A.update(routes=rts, volna=True, color="#FFE08A", follow={"name": routes[0]["name"], "from": f0, "to": f1, "z": 15.3, "tilt": 58})
+        A.update(routes=rts, volna=True, follow={"name": routes[0]["name"], "from": f0, "to": f1, "z": 15.3, "tilt": 58, "blend": 1.2})
         sfx += [(a1, "whoosh", 0.4)] + [(r["at"], "data", 0.25) for r in rts] + [(r["at"] + 1.35, "pop", 0.5) for r in rts] + [(f0, "whoosh_air", 0.5), (f1 - 0.4, "boom", 0.3)]
         a_end = f1 + 0.4
     A["camera"] = keys
@@ -708,7 +722,7 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     lines_at["roads"] = b0 + 0.3
     d_b1 = max(1.0 + gst + 2.6, 0.3 + dur("roads") + 0.6)
     b1 = nb(b0 + d_b1) - b0  # local times inside MAP B from here
-    B = dict(base, glow_roads=plates, glow_roads_at=0.4, glow_step=0.5, glow_labels_until=b1 - 0.2,
+    B = dict(base, glow_roads=plates, glow_roads_at=0.4, glow_step=0.5, glow_labels_until=0.75 + gst,  # plates while the roads light, then the pins take over
              pin_groups=[{"names": near_photo, "at": 0.9 + gst, "until": b1 - 0.2, "photo": True},
                          {"names": near_icon, "at": 1.3 + gst, "until": b1 - 0.2, "photo": False}],
              spokes_at=1.2 + gst, spokes_names=[p["name"] for p in near], spokes_until=b1 - 0.2)
@@ -717,14 +731,14 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     tcur = b1
     if lot:
         lines_at["sun"] = b0 + tcur + 0.6
-        d_b2 = max(5.4, 0.6 + dur("sun") + 1.4)
+        d_b2 = max(6.0, 0.6 + dur("sun") + 2.0)
         R = 75 / mpu  # compass radius 75 m
-        B.update(site_at=tcur + 0.9, site_draw=0.8, fill="rgba(255,201,60,0.25)",
-                 houses=[{"ring": lot["ring"], "floors": ctx["floors"], "fh": 3.6, "at": tcur + 1.5, "inset": 0.06}],
-                 osm3d_at=tcur + 0.7, osm3d_color="#E9EDF3",
-                 sun={"at": tcur + 1.9, "r": R, "facing": lot["facing_deg"], "label": f"HƯỚNG {lot['facing'].upper()}",
+        B.update(site_at=tcur + 1.4, site_draw=0.8,
+                 houses=[{"ring": lot["ring"], "floors": ctx["floors"], "fh": 3.6, "at": tcur + 2.0, "inset": 0.06}],
+                 osm3d_at=tcur + 1.1, osm3d_color="#E9EDF3",
+                 sun={"at": tcur + 2.4, "r": R, "facing": lot["facing_deg"], "label": f"HƯỚNG {lot['facing'].upper()}",
                       "sub": SUN_SUB.get(lot["facing"], "")}, glow_roads_until=tcur + 0.2)
-        keysB += [cam(tcur + 1.3, 19.3, 58, 12), cam(tcur + d_b2, 19.45, 60, 30)]
+        keysB += [cam(tcur + 2.0, 19.3, 58, 12), cam(tcur + d_b2, 19.45, 60, 30)]
         b1_local = tcur
         sfx += [(b0 + tcur, "whoosh_air", 0.5), (b0 + tcur + 0.9, "sparkle", 0.3), (b0 + tcur + 1.5, "riser", 0.35), (b0 + tcur + 2.0, "shimmer", 0.3)]
         tcur = nb(b0 + tcur + d_b2) - b0
@@ -733,12 +747,13 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     iso = gm.get("iso") or []
     if iso:
         lines_at["reach"] = b0 + tcur + 0.4
-        d_b3 = max(4.6, 0.4 + dur("reach") + 0.8)
+        d_b3 = max(5.2, 0.4 + dur("reach") + 1.2)
         ib = bbox([q for band in iso for poly in band["polys"] for q in poly])
         zi = z_fit(ib[2] - ib[0], ib[3] - ib[1], 0.9, 0.5)
         iu, iv = (ib[0] + ib[2]) / 2 - su, (ib[1] + ib[3]) / 2 - sv
-        B.update(iso=iso, iso_at=tcur + 0.9, river_at=tcur + 0.5)
-        keysB += [cam(tcur + 1.2, zi, 34, 20, iu, iv)]
+        B.update(iso=iso, iso_at=tcur + 1.6, river_at=tcur + 1.2)
+        keysB += [cam(tcur + 2.2, zi, 34, 20, iu, iv)]
+        iso_t0 = tcur
         sfx += [(b0 + tcur, "whoosh", 0.45)] + [(b0 + tcur + 0.9 + j * 0.45, "pop", 0.35) for j in range(len(iso))]
         tcur = nb(b0 + tcur + d_b3) - b0
         zf, fu2, fv2 = zi, iu, iv
@@ -756,7 +771,10 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     tcur += d_b4
     B["camera"] = keysB
     if house:
-        B["photo_pin"] = {"src": house, "at": 0.2, "w": 250, "h": 180, "hide": [[b1 - 0.1, B["sun"]["until"] + 0.3]] if lot else []}
+        hide = [[b1 - 0.1, B["sun"]["until"] + 0.3]] if lot else []
+        if iso:
+            hide.append([iso_t0 + 0.8, iso_t0 + d_b3])
+        B["photo_pin"] = {"src": house, "at": 0.2, "w": 250, "h": 180, "hide": hide}
     scenes.append({"comp": "GeoMap", "at": round(b0, 3), "dur": round(tcur, 3), "props": B})
     total = round(b0 + tcur, 2)
 
@@ -771,8 +789,7 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
             vo[k]["at"] = round(t, 3)
     if caps and cfg.get("captions", True):
         layers.append({"comp": "ReelCaption", "at": 0.0, "dur": total, "props": {"chunks": caps, "y": 0.68}})
-    flashes = [s["at"] for s in scenes[1:]]
-    props = {"scenes": scenes, "layers": layers, "flashes": flashes}
+    props = {"scenes": scenes, "layers": layers, "flashes": [], "xfade": 0.6, "reel_theme": cfg.get("theme", "gold")}
     if cfg.get("badge"):
         props["badge"] = cfg["badge"]
     (out / "reel_props.json").write_text(json.dumps(props, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -919,12 +936,12 @@ def main():
     import render_motion as rm
     if a.stills:
         for s in [float(x) for x in a.stills.split(",")]:
-            p = rm.render("LocationReel", res["props"], res["duration"], root=str(out), still=s, out=str(out / f"check_{s:05.1f}.png"))
+            p = rm.render("LocationReel", res["props"], res["duration"], root=str(out), still=s, out=str(out / f"check_{s:05.1f}.png"), fps=int(cfg.get("fps", 60)))
             print(f"[khung] {p}")
         return
     silent = out / "reel_silent.mp4"
     print(f"[render] LocationReel {res['duration']} s ... (vài phút)")
-    rm.render("LocationReel", res["props"], res["duration"], root=str(out), out=str(silent), codec="h264")
+    rm.render("LocationReel", res["props"], res["duration"], root=str(out), out=str(silent), codec="h264", fps=int(cfg.get("fps", 60)))
     final = out / "location_reel.mp4"
     mix(silent, music, res["vo"], res["sfx"], res["duration"], final)
     print(f"[xong] {final}")

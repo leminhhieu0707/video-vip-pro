@@ -508,6 +508,14 @@ house photo in 2.5D on the spec sheet (SpecSheet takes an mp4), `pin_groups` [{n
 `glow_roads_until`, `glow_labels_until`, `spokes_names` / `spokes_until`, `river_until`, `photo_pin.hide` [[from, to]].
 A 15-minute area in a big city spans ~25 km: the camera pulls out to ~z 12 for it.
 
+**v3 (smooth + brand colour):** `"theme": "orange"` (or `"gold"`) colours the whole reel through `reel_theme` (REEL_THEMES in
+Estate.tsx: cards, roads, slab, spec sheet, price, captions, compass, drive-time bands; add a palette there for a new brand);
+`"fps": 60` by default (map moves stay smooth on phones, render ~2× longer). GeoMap cameras now pass through their keys on a
+monotone cubic (no stop at every key, no overshoot; ease only at the first / last key), `follow` blends in from the keyed
+camera over `follow.blend` s and averages the road heading ahead, route cards step aside during the flight, the
+hand-held drift is slower. LocationReel dissolves scenes over `xfade` 0.6 s instead of white flashes. Captions break on
+commas and full stops. Road name plates show while the roads light, then hand over to the amenity pins.
+
 Make it ours, not the reel's: real km / minutes on every card, real photos of the places, the ward from OSM (label it
 "ranh phường theo OpenStreetMap" if the viewer could take it as a legal boundary), credits kept. Never fake a price: the
 `compare` numbers come from the user. Rendering note: the coarse satellite levels are skipped once a finer one is in
