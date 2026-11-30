@@ -799,13 +799,22 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         return label(X(top[0]), Y(top[1]), lp, <div style={{padding: '8px 22px', borderRadius: 99, whiteSpace: 'nowrap', background: 'rgba(8,14,28,0.85)',
           border: `3px solid ${c}`, color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 36, boxShadow: `0 0 18px ${c}88`}}>🚗 {fmt(band.min, 0)} PHÚT</div>, `isl${j}`);
       }) : null}
-      {pin_groups.map((g: any, gi: number) => pois.filter((x: any) => (g.names || []).includes(x.name)).map((poi: any, i: number) => {
-        const p = spring({frame: frame - (g.at + i * (g.step ?? 0.18)) * fps, fps, config: {damping: 12, stiffness: 160, mass: 0.6}})
+      {pin_groups.map((g: any, gi: number) => (g.names || []).map((n: string) => pois.find((x: any) => x.name === n)).filter(Boolean).map((poi: any, i: number, arr: any[]) => {
+        const t0 = g.at + i * (g.step ?? 0.18);
+        const p = spring({frame: frame - t0 * fps, fps, config: {damping: 12, stiffness: 160, mass: 0.6}})
           * (g.until != null ? 1 - lerp(t, g.until, g.until + 0.35) : 1);
         if (p <= 0.01) return null;
         const nm = poi.label ?? poi.name, meta = poi.km ? `~${poi.min} phút · ${fmt(poi.km)} km` : `cách ${fmt(poi.km_air)} km`;
-        return label(X(poi.u), Y(poi.v), p, g.photo && poi.photo ? <PhotoPin photo={poi.photo} name={nm} kicker={poi.kicker} meta={meta} t={t} w={260} h={178} />
-          : <IconPin name={nm} kicker={poi.kicker} icon={poi.glyph} />, `pg${gi}_${i}`, poi.dx || 0, poi.dy || 0);
+        const big = g.photo && poi.photo ? <PhotoPin photo={poi.photo} name={nm} kicker={poi.kicker} meta={meta} t={t} w={260} h={178} />
+          : <IconPin name={nm} kicker={poi.kicker} icon={poi.glyph} />;
+        if (g.focus && i < arr.length - 1) { // focus: only the newest card is big, the earlier ones shrink to a name chip on their dot
+          const ts = t0 + (g.step ?? 0.18), q = lerp(t, ts - 0.05, ts + 0.3, 0, 1, (x) => smooth(x));
+          if ((g.no_chip || []).includes(poi.name)) return q < 0.999 ? label(X(poi.u), Y(poi.v), p * (1 - q), big, `pg${gi}_${i}`, poi.dx || 0, poi.dy || 0) : null;
+          if (q >= 0.999) return chip(X(poi.u), Y(poi.v), p, nm, `pgc${gi}_${i}`);
+          return <React.Fragment key={`pgf${gi}_${i}`}>{q > 0 ? chip(X(poi.u), Y(poi.v), q * p, nm, `pgc${gi}_${i}`) : null}
+            {label(X(poi.u), Y(poi.v), p * (1 - q), big, `pg${gi}_${i}`, poi.dx || 0, poi.dy || 0)}</React.Fragment>;
+        }
+        return label(X(poi.u), Y(poi.v), p, big, `pg${gi}_${i}`, poi.dx || 0, poi.dy || 0);
       }))}
       {radar_at != null && radar_r ? (() => { // the sweeping beam + label of the scan ring
         const rp = lerp(t, radar_at, radar_at + 1.1, 0, 1, (x) => smooth(x));

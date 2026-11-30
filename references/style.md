@@ -527,6 +527,14 @@ farthest amenity, the camera fits the ring). `follow` heading = sum of chords fr
 of the route): segment angles snapped the map round at every OSRM kink (judder at 13–15 s). The 2.5D photo renders at
 the reel's fps (30 fps stepped inside a 60 fps reel).
 
+**No clutter (v4.1):** road plates are placed on screen, not on the map: `place_plates` projects every road point
+the way GeoMap draws it (`to_screen`: perspective 1.25 H, rotateX(tilt), rotateZ(rot)) at the moment the plate pops and
+keeps the spot nearest ~330 px from the plot where the plate overlaps nothing and stays between 14 % and 62 % of the
+height (captions sit at 68 %); a road with no free spot keeps its glow without a plate. Amenities play one at a time in
+the voice's order (`pin_groups[{focus: true, step}]`): the newest is the big card, the earlier ones shrink to name chips,
+and a chip that would land on an earlier one fades out (`no_chip`). The house photo card in MAP B waits for the price
+beat — the radar centre, the light lines and the 3D house mark the plot before that.
+
 Make it ours, not the reel's: real km / minutes on every card, real photos of the places, the ward from OSM (label it
 "ranh phường theo OpenStreetMap" if the viewer could take it as a legal boundary), credits kept. Never fake a price: the
 `compare` numbers come from the user. Rendering note: the coarse satellite levels are skipped once a finer one is in

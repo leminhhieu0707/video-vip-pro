@@ -317,6 +317,65 @@ def road_plates(vector: dict, su: float, sv: float, mpu: float, n: int = 4, clip
     return [{k: v for k, v in r.items() if k != "d"} for r in res]
 
 
+def cam_lerp(keys: list[dict], t: float) -> dict:
+    """the camera at time t (linear between keys — close enough to place labels)"""
+    if t <= keys[0]["t"]:
+        return keys[0]
+    for a, b in zip(keys, keys[1:]):
+        if t <= b["t"]:
+            f = (t - a["t"]) / max(1e-6, b["t"] - a["t"])
+            return {k: a[k] + (b[k] - a[k]) * f for k in ("u", "v", "z", "tilt", "rot")}
+    return keys[-1]
+
+
+def to_screen(q: list, c: dict) -> tuple[float, float, float]:
+    """a map point -> screen px + its perspective scale, as GeoMap draws it:
+    perspective(1.25 H) rotateX(tilt) rotateZ(rot) on a plane centred on the screen"""
+    k = 256 * S * 2 ** c["z"]
+    x, y = (q[0] - c["u"]) * k, (q[1] - c["v"]) * k
+    r, tl = math.radians(c["rot"]), math.radians(c["tilt"])
+    x1, y1 = x * math.cos(r) - y * math.sin(r), x * math.sin(r) + y * math.cos(r)
+    z2, P = y1 * math.sin(tl), H * 1.25
+    sc = P / max(1.0, P - z2)
+    return W / 2 + x1 * sc, H / 2 + y1 * math.cos(tl) * sc, sc
+
+
+def place_plates(plates: list[dict], keys: list[dict], t_of, su: float, sv: float, mpu: float, avoid: list, pin_scale: float = 0.95) -> list[dict]:
+    """Pick each road's plate point so that no two plates (nor the house photo card) overlap on screen and all stay
+    inside the frame above the captions. A road with no free spot keeps its glow but loses its plate."""
+    boxes = [list(b) for b in avoid]
+    hit = lambda a, b: not (a[2] + 16 < b[0] or b[2] + 16 < a[0] or a[3] + 12 < b[1] or b[3] + 12 < a[1])
+    out = []
+    for i, g in enumerate(plates):
+        c = cam_lerp(keys, t_of(i))
+        sx0, sy0, _ = to_screen([su, sv], c)
+        best = None
+        for sg in g["segs"]:
+            for a, b in zip(sg, sg[1:]):
+                n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) * mpu / 35))
+                for j in range(n + 1):
+                    q = [a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n]
+                    dm = math.hypot(q[0] - su, q[1] - sv) * mpu
+                    if not 40 <= dm <= 1400:
+                        continue
+                    x, y, sc = to_screen(q, c)
+                    w, h = (25 * len(g["name"]) + 50) * sc * pin_scale, 66 * sc * pin_scale
+                    bx = (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+                    if bx[0] < 40 or bx[2] > W - 40 or bx[1] < H * 0.14 or bx[3] > H * 0.62 or any(hit(bx, o) for o in boxes):
+                        continue
+                    score = abs(math.hypot(x - sx0, y - sy0) - 330)
+                    if best is None or score < best[0]:
+                        best = (score, q, bx)
+        g = dict(g)
+        if best:
+            g["label_at"] = best[1]
+            boxes.append(best[2])
+        else:
+            g["label_at"] = None
+        out.append(g)
+    return out
+
+
 # ------------------------------------------------------------------ the house: lot, facing, sun
 SUN_SUB = {"Đông": "sáng đón nắng nhẹ, chiều mát", "Đông Nam": "đón nắng sớm, gió mát quanh năm", "Đông Bắc": "nắng sáng dịu, mát mẻ",
            "Nam": "đón gió nam mát, ít nắng gắt", "Tây Nam": "thoáng gió, đón hoàng hôn", "Tây": "đón ánh hoàng hôn rực rỡ",
@@ -730,15 +789,30 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     d_b1 = max(1.0 + gst + 2.6, 0.3 + dur("roads") + 0.6)
     b1 = nb(b0 + d_b1) - b0  # local times inside MAP B from here
     B = dict(base, glow_roads=plates, glow_roads_at=0.4, glow_step=0.5, glow_labels_until=0.75 + gst,  # plates while the roads light, then the pins take over
-             pin_groups=[{"names": near_photo, "at": 0.9 + gst, "until": b1 - 0.2, "photo": True},
-                         {"names": near_icon, "at": 1.3 + gst, "until": b1 - 0.2, "photo": False}],
+             # amenities one at a time in the order the voice names them: the newest is a big card, the earlier ones shrink to name chips
+             pin_groups=[{"names": [p["name"] for p in near], "at": 0.9 + gst, "until": b1 - 0.2, "photo": True, "focus": True,
+                          "step": round(max(0.6, min(1.3, (b1 - 1.4 - gst) / max(1, len(near)))), 3)}],
              spokes_at=1.2 + gst, spokes_names=[p["name"] for p in near], spokes_until=b1 - 0.2)
     if rad_m > 150:
         rtxt = f"{round(rad_m / 50) * 50:.0f} M" if rad_m < 950 else f"{rad_m / 1000:.1f} KM".replace(".", ",").replace(",0 ", " ")
         B.update(radar_at=0.5 + gst, radar_r=rad, radar_label=f"BÁN KÍNH {rtxt}", radar_until=b1 - 0.2)
         sfx.append((b0 + 0.5 + gst, "scan", 0.45))
     keysB = [cam(0, z4 + 0.35, 50, -24, fu, fv), cam(b1 - 0.3, z4, 44, -8, fu, fv)]
-    sfx += [(b0, "whoosh", 0.4)] + [(b0 + 0.4 + i * 0.5, "data", 0.22) for i in range(len(plates))] + [(b0 + 0.9 + gst + i * 0.18, "pop", 0.45) for i in range(len(near))]
+    if plates:  # plates never overlap each other nor the house photo card standing on the site
+        B["glow_roads"] = place_plates(plates, keysB, lambda i: 0.9 + i * 0.5, su, sv, mpu, [])
+    pg = B["pin_groups"][0]  # an amenity whose name chip would sit on an earlier chip fades out instead of shrinking
+    kept, pg["no_chip"] = [], []
+    for i, nm in enumerate(pg["names"]):
+        poi = next(q for q in near if q["name"] == nm)
+        x, y, sc = to_screen([poi["u"], poi["v"]], cam_lerp(keysB, pg["at"] + (i + 1) * pg["step"]))
+        w = (13 * len(poi.get("label") or nm) + 34) * sc
+        bx = (x - w / 2, y - 78 * sc, x + w / 2, y + 6)
+        if any(not (bx[2] + 4 < o[0] or o[2] + 4 < bx[0] or bx[3] + 6 < o[1] or o[3] + 6 < bx[1]) for o in kept):
+            pg["no_chip"].append(nm)
+        else:
+            kept.append(bx)
+    pstep = B["pin_groups"][0]["step"]
+    sfx += [(b0, "whoosh", 0.4)] + [(b0 + 0.4 + i * 0.5, "data", 0.22) for i in range(len(plates))] + [(b0 + 0.9 + gst + i * pstep, "pop", 0.45) for i in range(len(near))]
     tcur = b1
     if lot:
         lines_at["sun"] = b0 + tcur + 0.6
@@ -791,10 +865,9 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     tcur += d_b4
     B["camera"] = keysB
     if house:
-        hide = [[b1 - 0.1, B["sun"]["until"] + 0.3]] if lot else []
-        if iso:
-            hide.append([iso_t0 + 0.8, iso_t0 + d_b3])
-        B["photo_pin"] = {"src": house, "at": 0.2, "w": 250, "h": 180, "hide": hide}
+        # MAP B keeps the house card for the price beat only: the roads / amenities / 3D / drive-area beats mark the plot
+        # with the radar centre, the light lines and the 3D house, and the card buried the plates and pins there
+        B["photo_pin"] = {"src": house, "at": round(tcur - d_b4 + 0.3, 3), "w": 250, "h": 180}
     scenes.append({"comp": "GeoMap", "at": round(b0, 3), "dur": round(tcur, 3), "props": B})
     total = round(b0 + tcur, 2)
 
