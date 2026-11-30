@@ -7,7 +7,7 @@
 //               walls rise ("2D → 3D").
 // All full-screen. Lengths are metres; the 3D comps use a small perspective projector (no WebGL), so they render fast.
 import React from 'react';
-import {AbsoluteFill, continueRender, delayRender, Img, interpolate, OffthreadVideo, spring, staticFile} from 'remotion';
+import {AbsoluteFill, continueRender, delayRender, Img, interpolate, OffthreadVideo, Sequence, spring, staticFile} from 'remotion';
 import {EASE_IN, EASE_OUT, exit, SANS, SERIF, T} from './theme';
 import {CL, lerp, P, useT} from './Vip';
 
@@ -154,6 +154,45 @@ const AgencyPin: React.FC<{name: string; kicker?: string; icon?: string; tone?: 
     <div style={{marginTop: -70, height: 52, display: 'flex', alignItems: 'center'}}><Icon24 name={icon} size={30} /></div>
     <div style={{marginTop: 14, width: 26, height: 8, borderRadius: 99, background: 'rgba(0,0,0,0.35)', filter: 'blur(2px)'}} />
   </div>;
+/**
+ * PhotoPin — the listing-reel place card (learnt 30/11/2026): a real photo in a champagne frame, a navy name ribbon
+ * (kicker + NAME, optional meta), a gold pointer and a glowing ground dot. Without `name` it is the house card that
+ * floats over the plot for the whole video.
+ */
+const PhotoPin: React.FC<{photo: string; name?: string; kicker?: string; meta?: string; p?: number; t?: number; w?: number; h?: number; leader?: number}> =
+  ({photo, name, kicker, meta, p = 1, t = 0, w = 300, h = 210, leader = 46}) =>
+    <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, p * 1.6), transform: `translateY(${(1 - p) * 30}px) scale(${0.85 + 0.15 * p})`, transformOrigin: '50% 100%'}}>
+      <div style={{padding: 7, borderRadius: 22, background: 'linear-gradient(160deg, #FFF8E2 0%, #E9CF95 45%, #B8893F 100%)',
+        boxShadow: '0 18px 40px rgba(0,0,0,0.55), 0 0 26px rgba(255,214,140,0.35)'}}>
+        <div style={{width: w, height: h, borderRadius: 16, overflow: 'hidden', position: 'relative'}}>
+          <Img src={url(photo)} style={{width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${1.14 - 0.08 * Math.min(1, t / 4)})`}} />
+          <div style={{position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(255,255,255,0.18) 0%, transparent 35%)'}} />
+        </div>
+      </div>
+      {name ? <div style={{marginTop: -18, padding: kicker ? '6px 26px 8px' : '10px 26px', borderRadius: 12, textAlign: 'center', whiteSpace: 'nowrap',
+        background: 'linear-gradient(180deg, #1D3A78 0%, #0F2150 100%)', border: '2px solid #7FB2FF', boxShadow: '0 8px 20px rgba(0,0,0,0.5), 0 0 16px rgba(110,170,255,0.45)'}}>
+        {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 20, color: 'rgba(220,232,255,0.9)'}}>{kicker}</div> : null}
+        <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 32, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.01em'}}>{name}</div>
+        {meta ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 22, color: '#FFD98A', marginTop: 2}}>{meta}</div> : null}
+      </div> : <svg width={36} height={22} viewBox="0 0 36 22" style={{marginTop: -1}}><polygon points="0,0 36,0 18,22" fill="#C99A4E" /></svg>}
+      <div style={{width: 2, height: leader * Math.min(1, p * 1.3), background: 'linear-gradient(#F4D58D, rgba(255,255,255,0.2))'}} />
+      <div style={{width: 20, height: 20, borderRadius: 99, background: '#FFE7A6', boxShadow: `0 0 0 ${6 + 5 * Math.abs(Math.sin(t * 3))}px rgba(255,200,90,0.35), 0 0 22px #FFC24D`}} />
+    </div>;
+/** IconPin — small orange teardrop with an icon + navy name label (kicker + NAME) beside it: the amenity pins of the listing reels */
+const IconPin: React.FC<{name: string; kicker?: string; icon?: string; p?: number}> = ({name, kicker, icon = 'pin', p = 1}) =>
+  <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, p * 1.5), transform: `scale(${0.6 + 0.4 * p})`, transformOrigin: '50% 100%'}}>
+    <div style={{padding: kicker ? '5px 18px 7px' : '8px 18px', borderRadius: 10, textAlign: 'center', whiteSpace: 'nowrap', marginBottom: 8,
+      background: 'linear-gradient(180deg, #1D3A78 0%, #0F2150 100%)', border: '1.5px solid #7FB2FF', boxShadow: '0 6px 16px rgba(0,0,0,0.5)'}}>
+      {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 17, color: 'rgba(220,232,255,0.9)'}}>{kicker}</div> : null}
+      <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 26, color: '#fff', textTransform: 'uppercase'}}>{name}</div>
+    </div>
+    <svg width={50} height={64} viewBox="0 0 60 78" style={{filter: 'drop-shadow(0 5px 6px rgba(0,0,0,0.5))'}}>
+      <defs><linearGradient id="ipG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#FFB04A" /><stop offset="1" stopColor="#E0691C" /></linearGradient></defs>
+      <path d="M30 2C14.5 2 3 13.5 3 28c0 19 27 47 27 47s27-28 27-47C57 13.5 45.5 2 30 2z" fill="url(#ipG)" stroke="#FFE2B8" strokeWidth={2} />
+    </svg>
+    <div style={{marginTop: -60, height: 44, display: 'flex', alignItems: 'center'}}><Icon24 name={icon} size={26} /></div>
+    <div style={{marginTop: 12, width: 24, height: 8, borderRadius: 99, background: 'rgba(80,230,255,0.55)', boxShadow: '0 0 12px #5FE6FF'}} />
+  </div>;
 const LUX = {cap: {fontFamily: SANS, fontWeight: 600, letterSpacing: '0.26em', textTransform: 'uppercase' as const},
   num: {fontFamily: SERIF, fontStyle: 'italic' as const, fontWeight: 500}, shadow: '0 2px 14px rgba(0,0,0,0.75), 0 0 2px rgba(0,0,0,0.6)'};
 
@@ -171,7 +210,9 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
   site_at, site_draw = 2, site_label, site_sub, routes = [], pins_at, rings_at, color = GOLD, fill = 'rgba(255,201,60,0.18)', compass = true,
   lots = [], lots_at, legend = true, site_edges = false, lift_at, lift_m = 4, roads = [], roads_at,
   look = 'luxury', handheld = 0, volna = false, focus_at, houses = [], follow, vector, basemap = 'satellite', vector_at = 0, streets_at,
-  plans = [], plans_at, plans_opacity = 0.72, iso = [], iso_at, osm3d_at, osm3d_color = '#E8ECF2', basemap_opacity = 0.7, tone = 'ivory', pin_style = 'glass', pin_scale = 0.78, pin_focus = true, clean = false, clean_dim = 0.6, site_label_until, pins_until, osm3d_min = 0}) => {
+  plans = [], plans_at, plans_opacity = 0.72, iso = [], iso_at, osm3d_at, osm3d_color = '#E8ECF2', basemap_opacity = 0.7, tone = 'ivory', pin_style = 'glass', pin_scale = 0.78, pin_focus = true, clean = false, clean_dim = 0.6, site_label_until, pins_until, osm3d_min = 0,
+  clouds_until, areas = [], photo_pin, glow_roads = [], glow_roads_at, glow_step = 0.45, glow_labels = true, river_at, radar_at, radar_r, radar_label,
+  spokes_at, pins_only, pin_photo = true}) => {
   const {frame, fps, t, W, H} = useT();
   const cam = camAt(camera.length ? camera : [{t: 0, u: site.u ?? 0.5, v: site.v ?? 0.5, z: 14}], t);
   if (follow && t >= follow.from) { // camera rides along a route (bay dọc đường vào lô), road ahead pointing up the screen
@@ -207,7 +248,10 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
     <div style={{width: 1.5, height: 18, background: 'rgba(255,255,255,0.6)'}} /><div style={{width: 12, height: 12, borderRadius: 99, background: '#fff', boxShadow: `0 0 10px ${ACCENT[tone] || '#fff'}`}} /></div>;
   const lux = look === 'luxury' || look === 'agency';
   const agency = look === 'agency';
-  const card = (a: React.ReactNode, b?: React.ReactNode, big = false, icon?: string, kicker?: string, photo?: string, meta?: string) => agency
+  const card = (a: React.ReactNode, b?: React.ReactNode, big = false, icon?: string, kicker?: string, photo?: string, meta?: string) => pin_style === 'photo'
+    ? (photo && pin_photo ? <PhotoPin photo={photo} name={String(a)} kicker={kicker} meta={meta} t={t} w={250} h={170} />
+      : <IconPin name={String(a)} kicker={kicker} icon={icon || (big ? 'home' : 'pin')} />)
+    : agency
     ? (pin_style === 'glass'
       ? <GlassPin name={String(a)} kicker={kicker} meta={meta ?? (b && !kicker ? String(b) : undefined)} photo={photo} icon={icon || (big ? 'home' : 'pin')} tone={tone} t={t} />
       : <AgencyPin name={String(a)} kicker={kicker ?? (b ? String(b) : undefined)} icon={icon || (big ? 'home' : 'pin')} tone={tone} />)
@@ -234,6 +278,9 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
       {levels.map((L: any, i: number) => {
         const op = i === 0 ? 1 : interpolate(cam.z, [L.z - 1.4, L.z - 0.8], [0, 1], CL);
         if (op <= 0) return null;
+        // a coarse level far below the camera zoom is a plane hundreds of thousands of px wide: Chrome then mis-sorts the 3D
+        // layers (slabs / pins vanish behind the map) and renders slowly. Skip it once a finer level is fully in.
+        if (cam.z - L.z > 2.6 && levels.some((M: any, j: number) => j > i && M.z <= cam.z + 0.5 && interpolate(cam.z, [M.z - 1.4, M.z - 0.8], [0, 1], CL) >= 1)) return null;
         return <Img key={i} src={url(L.src)} style={{position: 'absolute', left: X(L.u0), top: Y(L.v0), width: L.du * k, height: L.dv * k, opacity: op,
           imageRendering: 'auto', filter: clean ? `saturate(0.45) brightness(${clean_dim}) contrast(1.06)` : undefined}} />;
       })}
@@ -280,7 +327,42 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
       <div style={{position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 50% 50%, transparent 30%, rgba(5,10,20,0.45) 75%)'}} />
       <svg width={PW} height={PH} style={{position: 'absolute', inset: 0, overflow: 'visible'}}>
         <defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6" result="b" />
-          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter></defs>
+          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+          <linearGradient id="argT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#FACD60" /><stop offset="1" stopColor="#E2A03A" /></linearGradient></defs>
+        {areas.map((ar: any, i: number) => { // an administrative area (city / ward) lights up gold, rises as a slab with its name lying on it, then settles.
+          // Drawn flat in this SVG with the roof shifted by the camera tilt (translateZ layers were mis-sorted by Chrome on big planes).
+          if (!ar.ring || t < ar.at - 0.05) return null;
+          const until = ar.until ?? 1e9;
+          const up = smooth(Math.min(1, Math.max(0, (t - ar.at) / 0.9)));
+          const down = smooth(Math.min(1, Math.max(0, (t - until) / 0.8)));
+          if (down >= 1 && !ar.keep) return null;
+          const rp: number[][] = ar.ring.map((q: number[]) => [X(q[0]), Y(q[1])]);
+          const xs = rp.map((q) => q[0]), ys = rp.map((q) => q[1]);
+          const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+          const hpx = Math.min(bw, bh) * (ar.lift ?? 0.05) * up * (1 - down);
+          const d = hpx * Math.tan((Math.max(8, cam.tilt) * Math.PI) / 180); // even a top view gets a hint of thickness
+          const th = (cam.rot * Math.PI) / 180;
+          const vx = -d * Math.sin(th), vy = -d * Math.cos(th);
+          const top = rp.map((q) => [q[0] + vx, q[1] + vy]);
+          const sy = (q: number[]) => q[0] * Math.sin(th) + q[1] * Math.cos(th); // screen-down coordinate of a plane point
+          const walls = rp.map((a, j) => ({a, b: rp[(j + 1) % rp.length], k: j})).sort((m, n) => (sy(m.a) + sy(m.b)) - (sy(n.a) + sy(n.b)));
+          const alpha = (ar.opacity ?? 0.8) * (1 - down * (ar.keep ? 0.82 : 1));
+          const c = centroid(top);
+          const L = pathLen([...top, top[0]]);
+          const fs = Math.max(36, Math.min(Math.min(bw, bh * 2.2) * (ar.name_size ?? 0.2), (0.92 * Math.max(bw, bh)) / (0.64 * Math.max(4, String(ar.name || '').length))));
+          const nameOp = lerp(t, ar.at + 0.35, ar.at + 0.9) * (1 - down);
+          return <g key={`ar${i}`}>
+            {d > 0.5 ? walls.map((w) => <polygon key={`aw${w.k}`} points={`${w.a[0]},${w.a[1]} ${w.b[0]},${w.b[1]} ${w.b[0] + vx},${w.b[1] + vy} ${w.a[0] + vx},${w.a[1] + vy}`}
+              fill="#D9752A" fillOpacity={0.95 * (1 - down)} stroke="#B4561A" strokeOpacity={0.6 * (1 - down)} strokeWidth={1} />) : null}
+            <polygon points={top.map((q) => q.join(',')).join(' ')} fill="url(#argT)" fillOpacity={alpha} />
+            <polygon points={top.map((q) => q.join(',')).join(' ')} fill="none" stroke="#FFF6DC" strokeWidth={ar.edge ?? 5} strokeLinecap="round"
+              strokeDasharray={ar.dotted === false ? `${L * up} ${L}` : '3 12'} opacity={(ar.keep ? 1 - down * 0.35 : 1 - down) * up} />
+            {ar.name && nameOp > 0 ? <g transform={`translate(${c[0]},${c[1]}) rotate(${ar.name_rot ?? -22})`} opacity={nameOp}>
+              <text y={fs * 0.12} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={800} fontSize={fs} fill="#8C4614" fillOpacity={0.75}>{ar.name}</text>
+              <text y={-fs * 0.02} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={800} fontSize={fs} fill="#FFFFFF">{ar.name}</text>
+            </g> : null}
+          </g>;
+        })}
         {rings.map((r: any, i: number) => {
           const p = rings_at == null ? 0 : lerp(t, rings_at + i * 0.25, rings_at + i * 0.25 + 0.7, 0, 1, EASE_IN);
           if (p <= 0) return null;
@@ -288,6 +370,50 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
             <circle cx={X(site.u)} cy={Y(site.v)} r={r.r * k * p} fill="none" stroke="#fff" strokeWidth={lux ? 1.6 : 3} strokeDasharray={lux ? '2 10' : '14 12'} strokeLinecap="round" />
           </g>;
         })}
+        {river_at != null && vector && vector.rivers ? (() => { // rivers / canals light up neon cyan
+          const rp = lerp(t, river_at, river_at + 1.8, 0, 1, (x) => smooth(x));
+          const zs = Math.max(0.7, Math.min(2.2, Math.pow(2, cam.z - 15)));
+          return rp > 0 ? <g>{vector.rivers.map((ln: number[][], i: number) => {
+            const pts = ln.map((q) => [X(q[0]), Y(q[1])]);
+            const L = pathLen(pts), d = pts.map((q) => q.join(',')).join(' ');
+            return <g key={`rv${i}`}>
+              <polyline points={d} fill="none" stroke="#38D9FF" strokeOpacity={0.45} strokeWidth={22 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * rp} ${L}`} filter="url(#glow)" />
+              <polyline points={d} fill="none" stroke="#B8F6FF" strokeWidth={6 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * rp} ${L}`} />
+            </g>;
+          })}</g> : null;
+        })() : null}
+        {glow_roads_at != null ? glow_roads.map((gr: any, i: number) => { // main roads light up one by one (gold), names on them
+          const gp = lerp(t, glow_roads_at + i * glow_step, glow_roads_at + i * glow_step + 1.0, 0, 1, (x) => smooth(x));
+          if (gp <= 0) return null;
+          const zs = Math.max(0.7, Math.min(2.4, Math.pow(2, cam.z - 15.5)));
+          return <g key={`gr${i}`}>{(gr.segs || []).map((sg: number[][], j: number) => {
+            const pts = sg.map((q) => [X(q[0]), Y(q[1])]);
+            const L = pathLen(pts), d = pts.map((q) => q.join(',')).join(' ');
+            return <g key={j}>
+              <polyline points={d} fill="none" stroke="#FFD77A" strokeOpacity={0.55} strokeWidth={20 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * gp} ${L}`} filter="url(#glow)" />
+              <polyline points={d} fill="none" stroke="#FFF3CF" strokeWidth={8 * zs} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${L * gp} ${L}`} />
+            </g>;
+          })}</g>;
+        }) : null}
+        {radar_at != null && radar_r ? (() => { // scan ring around the site (bán kính)
+          const rp = lerp(t, radar_at, radar_at + 1.1, 0, 1, (x) => smooth(x));
+          if (rp <= 0) return null;
+          const R = radar_r * k, cx = X(site.u), cy = Y(site.v);
+          return <g>
+            <circle cx={cx} cy={cy} r={R * rp} fill="rgba(70,215,255,0.07)" stroke="#5FE6FF" strokeWidth={7} filter="url(#glow)" opacity={0.95} />
+            <circle cx={cx} cy={cy} r={R * rp * 0.66} fill="none" stroke="#5FE6FF" strokeOpacity={0.35} strokeWidth={2.5} strokeDasharray="6 14" />
+            <circle cx={cx} cy={cy} r={R * rp * 0.33} fill="none" stroke="#5FE6FF" strokeOpacity={0.3} strokeWidth={2.5} strokeDasharray="6 14" />
+          </g>;
+        })() : null}
+        {spokes_at != null ? pois.filter((x: any) => !pins_only || pins_only.includes(x.name)).map((poi: any, i: number) => { // light lines site -> amenity
+          const p = lerp(t, spokes_at + i * 0.2, spokes_at + i * 0.2 + 0.7, 0, 1, (x) => smooth(x));
+          if (p <= 0) return null;
+          const ax = X(site.u), ay = Y(site.v), bx = X(poi.u), by = Y(poi.v);
+          return <g key={`sk${i}`}>
+            <line x1={ax} y1={ay} x2={ax + (bx - ax) * p} y2={ay + (by - ay) * p} stroke="#5FE6FF" strokeOpacity={0.5} strokeWidth={12} strokeLinecap="round" filter="url(#glow)" />
+            <line x1={ax} y1={ay} x2={ax + (bx - ax) * p} y2={ay + (by - ay) * p} stroke="#DFFBFF" strokeWidth={4} strokeLinecap="round" />
+          </g>;
+        }) : null}
         {routes.map((rr: any, i: number) => {
           const poi = pois.find((x: any) => x.name === rr.name);
           if (!poi || !poi.line) return null;
@@ -462,16 +588,16 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         const nx = pin_focus && agency ? routes[i + 1] : null;
         const q = nx ? lerp(t, cat(nx) - 0.25, cat(nx) + 0.05) : 0;
         const p = p0 * (1 - q);
-        if (q > 0.98) return chip(X(poi.u), Y(poi.v), 1, poi.name, `pc${i}`);
-        return p > 0.01 ? <React.Fragment key={`prf${i}`}>{q > 0 ? chip(X(poi.u), Y(poi.v), q, poi.name, `pc${i}`) : null}{label(X(poi.u), Y(poi.v), p, card(lux ? poi.name : `${poi.icon || '📍'} ${poi.name}`, poi.km ? `${fmt(poi.km)} km · ~${poi.min} phút` : `${fmt(poi.km_air)} km`, false, rr.icon || poi.glyph,
-          pin_style === 'glass' ? poi.kicker : (poi.km ? `~${poi.min} phút · ${fmt(poi.km)} km` : undefined), poi.photo,
+        if (q > 0.98) return chip(X(poi.u), Y(poi.v), 1, poi.label ?? poi.name, `pc${i}`);
+        return p > 0.01 ? <React.Fragment key={`prf${i}`}>{q > 0 ? chip(X(poi.u), Y(poi.v), q, poi.label ?? poi.name, `pc${i}`) : null}{label(X(poi.u), Y(poi.v), p, card(lux ? (poi.label ?? poi.name) : `${poi.icon || '📍'} ${poi.label ?? poi.name}`, poi.km ? `${fmt(poi.km)} km · ~${poi.min} phút` : `${fmt(poi.km_air)} km`, false, rr.icon || poi.glyph,
+          (pin_style === 'glass' || pin_style === 'photo') ? poi.kicker : (poi.km ? `~${poi.min} phút · ${fmt(poi.km)} km` : undefined), poi.photo,
           poi.km ? `~${poi.min} phút · ${fmt(poi.km)} km` : undefined), `pr${i}`, rr.dx || 0, rr.dy || 0)}</React.Fragment> : null;
       })}
-      {pins_at != null ? pois.filter((x: any) => !routes.find((r: any) => r.name === x.name)).map((poi: any, i: number) => {
+      {pins_at != null ? pois.filter((x: any) => !routes.find((r: any) => r.name === x.name) && (!pins_only || pins_only.includes(x.name))).map((poi: any, i: number) => {
         const p = spring({frame: frame - (pins_at + i * 0.2) * fps, fps, config: {damping: 12, stiffness: 160, mass: 0.6}})
           * (pins_until != null ? 1 - lerp(t, pins_until, pins_until + 0.35) : 1);
-        return p > 0.01 ? label(X(poi.u), Y(poi.v), p, card(lux ? poi.name : `${poi.icon || '📍'} ${poi.name}`, poi.kicker || `cách ${fmt(poi.km_air)} km`, false, poi.glyph,
-          pin_style === 'glass' ? poi.kicker : (poi.kicker || `cách ${fmt(poi.km_air)} km`), poi.photo, poi.meta || `cách ${fmt(poi.km_air)} km`), `pp${i}`, poi.dx || 0, poi.dy || 0) : null;
+        return p > 0.01 ? label(X(poi.u), Y(poi.v), p, card(lux ? (poi.label ?? poi.name) : `${poi.icon || '📍'} ${poi.label ?? poi.name}`, poi.kicker || `cách ${fmt(poi.km_air)} km`, false, poi.glyph,
+          (pin_style === 'glass' || pin_style === 'photo') ? poi.kicker : (poi.kicker || `cách ${fmt(poi.km_air)} km`), poi.photo, poi.meta || `cách ${fmt(poi.km_air)} km`), `pp${i}`, poi.dx || 0, poi.dy || 0) : null;
       }) : null}
       {site_label && site_at != null ? (() => {
         const p = spring({frame: frame - (site_at + site_draw * 0.6) * fps, fps, config: {damping: 12, stiffness: 140, mass: 0.7}});
@@ -480,6 +606,34 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         if (q > 0.98) return chip(X(site.u), top - 10, 1, site_label, 'sitec');
         return p > 0.01 ? <React.Fragment key="sitef">{q > 0 ? chip(X(site.u), top - 10, q, site_label, 'sitec') : null}
           {label(X(site.u), top - 10, p * (1 - q), card(site_label, site_sub, true, 'home', pin_style === 'glass' ? 'Dự án' : site_sub, site.photo, site_sub), 'site')}</React.Fragment> : null;
+      })() : null}
+      {radar_at != null && radar_r ? (() => { // the sweeping beam + label of the scan ring
+        const rp = lerp(t, radar_at, radar_at + 1.1, 0, 1, (x) => smooth(x));
+        if (rp <= 0) return null;
+        const R = radar_r * k * rp, cx = X(site.u), cy = Y(site.v);
+        const ang = ((t - radar_at) * 150) % 360;
+        return <>
+          <div style={{position: 'absolute', left: cx - R, top: cy - R, width: 2 * R, height: 2 * R, borderRadius: '50%', overflow: 'hidden', transform: 'translateZ(1px)',
+            background: `conic-gradient(from ${ang}deg, rgba(95,230,255,0.55) 0deg, rgba(95,230,255,0.18) 40deg, rgba(95,230,255,0) 80deg, transparent 360deg)`}}>
+            <div style={{position: 'absolute', inset: 0, backgroundImage: 'linear-gradient(rgba(95,230,255,0.13) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(95,230,255,0.13) 1.5px, transparent 1.5px)',
+              backgroundSize: '46px 46px'}} />
+          </div>
+          {radar_label ? label(cx, cy - R, lerp(t, radar_at + 0.6, radar_at + 1.0), <div style={{padding: '8px 22px', borderRadius: 99, whiteSpace: 'nowrap',
+            background: 'rgba(6,30,48,0.85)', border: '2px solid #5FE6FF', color: '#DFFBFF', fontFamily: SANS, fontWeight: 800, fontSize: 30, letterSpacing: '0.06em',
+            boxShadow: '0 0 20px rgba(95,230,255,0.5)'}}>{radar_label}</div>, 'radl') : null}
+        </>;
+      })() : null}
+      {glow_roads_at != null ? glow_roads.map((gr: any, i: number) => { // road name plates
+        const lp = lerp(t, glow_roads_at + i * glow_step + 0.5, glow_roads_at + i * glow_step + 0.9);
+        if (lp <= 0 || !gr.label_at || !gr.name || !glow_labels) return null;
+        return <div key={`grl${i}`} style={{position: 'absolute', left: X(gr.label_at[0]), top: Y(gr.label_at[1]), opacity: lp,
+          transform: `translate(-50%,-50%) ${counter} scale(${(0.7 + 0.3 * lp) * pin_scale * (gr.scale || 1)})`, whiteSpace: 'nowrap', padding: '8px 22px', borderRadius: 10,
+          background: 'linear-gradient(180deg, #1D3A78 0%, #0F2150 100%)', border: '2px solid #7FB2FF', color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 30,
+          letterSpacing: '0.04em', textTransform: 'uppercase', boxShadow: '0 8px 18px rgba(0,0,0,0.5)'}}>{gr.name}</div>;
+      }) : null}
+      {photo_pin && photo_pin.src && t >= (photo_pin.at ?? 0) ? (() => { // the house photo floating over the plot for the whole shot
+        const p = spring({frame: frame - (photo_pin.at ?? 0) * fps, fps, config: {damping: 13, stiffness: 150, mass: 0.7}}) * (photo_pin.until != null ? 1 - lerp(t, photo_pin.until, photo_pin.until + 0.3) : 1);
+        return p > 0.01 ? label(X(site.u), Y(site.v), p, <PhotoPin photo={photo_pin.src} name={photo_pin.name} kicker={photo_pin.kicker} t={t} w={photo_pin.w || 260} h={photo_pin.h || 190} />, 'ppin') : null;
       })() : null}
     </div>
     {legend && lots_at != null && lots.length ? (() => {
@@ -493,6 +647,17 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
           : {display: 'flex', alignItems: 'center', gap: 10, padding: '10px 18px', borderRadius: 99, background: 'rgba(10,14,24,0.82)', color: '#fff', fontFamily: SANS, fontWeight: 700, fontSize: 26}}>
           <span style={{width: lux ? 10 : 18, height: lux ? 10 : 18, borderRadius: lux ? 99 : 5, background: LOT_ST[kk][0], boxShadow: lux ? `0 0 10px ${LOT_ST[kk][0]}` : undefined}} />{LOT_ST[kk][1]} · {cnt[kk]}</div>)}
       </div>;
+    })() : null}
+    {clouds_until != null && t < clouds_until + 0.1 ? (() => { // the camera falls through clouds at the start
+      const cp = Math.min(1, t / Math.max(0.1, clouds_until));
+      return <AbsoluteFill style={{pointerEvents: 'none'}}>{[...Array(11)].map((_, i) => {
+        const a = (i * 137.5) * Math.PI / 180, r0 = 0.12 + ((i * 0.37) % 0.3);
+        const r = r0 + cp * cp * 0.9, sz = (0.38 + ((i * 0.53) % 0.4)) * W * (1 + cp * 1.6);
+        const x = W / 2 + Math.cos(a) * r * W, y = H / 2 + Math.sin(a) * r * H * 0.7;
+        return <div key={i} style={{position: 'absolute', left: x - sz / 2, top: y - sz * 0.32, width: sz, height: sz * 0.64, borderRadius: '50%',
+          background: 'radial-gradient(ellipse at 50% 50%, rgba(255,255,255,0.95) 0%, rgba(240,245,250,0.75) 35%, rgba(230,238,246,0) 70%)',
+          filter: 'blur(18px)', opacity: (1 - cp) * 0.95}} />;
+      })}</AbsoluteFill>;
     })() : null}
     {/* haze towards the horizon hides the mosaic edge when tilted (Google-Earth look) */}
     <AbsoluteFill style={{background: lux ? 'linear-gradient(180deg, rgba(150,175,205,1) 0%, rgba(120,150,185,0.75) 10%, rgba(60,80,110,0) 30%)'
@@ -1576,4 +1741,127 @@ export const RunTitle: React.FC<P> = ({duration, name = 'Hồ bơi resort', kick
   </AbsoluteFill>;
 };
 
-export const ESTATE_COMPS: Record<string, React.FC<any>> = {GeoMap, Building3D, FloorPlan2D, LotCard, GlobeIntro, KnockoutText, InvertTitle, LensFlare, TrackedPlot, LuxLabel, StatTitle, StepTimeline, CtaChecklist, TagLabel, PlotSpotlight, RunTitle};
+
+// ================================================================ LOCATION REEL pack ("nhập vị trí là ra video", learnt 30/11/2026)
+/**
+ * SpecSheet — the listing data scene: navy blueprint backdrop, the house photo in a glowing frame on the left, glass cards
+ * (icon + kicker + VALUE) sliding in from the right one by one, then a copper price plaque.
+ * props: photo, rows [{icon, k, v}], price {kicker, value} | string, title, kicker, at 0.15, step 0.55, price_at
+ */
+export const SpecSheet: React.FC<P> = ({duration, photo, rows = [], price, title, kicker, at = 0.15, step = 0.55, price_at}) => {
+  const {frame, fps, t, W, H} = useT();
+  const o = Math.min(interpolate(t, [0, 0.3], [0, 1], CL), exit(frame, fps, duration, 0.3));
+  const n = Math.max(1, rows.length);
+  const gap = 26, cardH = Math.min(170, (H * 0.5 - (n - 1) * gap) / n);
+  const y0 = H * 0.27, photoH = n * cardH + (n - 1) * gap;
+  const ph = spring({frame: frame - at * fps, fps, config: {damping: 15, stiffness: 120, mass: 0.8}});
+  const pAt = price_at ?? at + 0.4 + n * step;
+  const pp = spring({frame: frame - pAt * fps, fps, config: {damping: 11, stiffness: 150, mass: 0.7}});
+  const pr = typeof price === 'string' ? {value: price} : price;
+  const sweep = ((t * 0.35) % 1.6) - 0.3;
+  return <AbsoluteFill style={{opacity: o, background: 'radial-gradient(ellipse at 40% 30%, #13306A 0%, #0A1A40 45%, #050B1E 100%)', overflow: 'hidden'}}>
+    <AbsoluteFill style={{backgroundImage: 'linear-gradient(rgba(110,160,255,0.07) 1.5px, transparent 1.5px), linear-gradient(90deg, rgba(110,160,255,0.07) 1.5px, transparent 1.5px)',
+      backgroundSize: '60px 60px', transform: `translateY(${-t * 12}px)`}} />
+    <AbsoluteFill style={{background: `linear-gradient(115deg, transparent ${sweep * 100 - 12}%, rgba(140,190,255,0.10) ${sweep * 100}%, transparent ${sweep * 100 + 12}%)`}} />
+    {title ? <div style={{position: 'absolute', top: H * 0.12, left: 0, right: 0, textAlign: 'center', opacity: lerp(t, 0.1, 0.5), transform: `translateY(${(1 - lerp(t, 0.1, 0.5)) * 20}px)`}}>
+      {kicker ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 30, letterSpacing: '0.22em', color: '#9FC2FF', textTransform: 'uppercase'}}>{kicker}</div> : null}
+      <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 66, color: '#fff', letterSpacing: '-0.01em', textTransform: 'uppercase', marginTop: 6}}>{title}</div>
+    </div> : null}
+    {photo ? <div style={{position: 'absolute', left: W * 0.065, top: y0, width: W * 0.36, height: photoH, borderRadius: 24, padding: 8,
+      background: 'linear-gradient(160deg, rgba(120,170,255,0.55), rgba(40,80,170,0.35))', boxShadow: '0 0 40px rgba(90,150,255,0.45), 0 30px 60px rgba(0,0,0,0.55)',
+      opacity: Math.min(1, ph * 1.4), transform: `translateY(${(1 - ph) * 80}px)`}}>
+      <div style={{width: '100%', height: '100%', borderRadius: 18, overflow: 'hidden', border: '1.5px solid rgba(200,225,255,0.7)'}}>
+        <Img src={url(photo)} style={{width: '100%', height: '100%', objectFit: 'cover', transform: `scale(${1.15 - 0.1 * Math.min(1, t / duration)})`}} />
+      </div>
+    </div> : null}
+    {rows.map((r: any, i: number) => {
+      const q = spring({frame: frame - (at + 0.35 + i * step) * fps, fps, config: {damping: 14, stiffness: 160, mass: 0.6}});
+      const left = photo ? W * 0.47 : W * 0.1, width = photo ? W * 0.47 : W * 0.8;
+      const vs = Math.min(44, ((width - cardH * 0.52 - 110) / Math.max(8, String(r.v).length)) * 1.6);
+      return <div key={i} style={{position: 'absolute', left, top: y0 + i * (cardH + gap), width, height: cardH, borderRadius: 26, display: 'flex', alignItems: 'center', gap: 22,
+        padding: '0 26px', background: 'linear-gradient(135deg, rgba(40,90,200,0.85) 0%, rgba(16,38,96,0.92) 100%)', border: '2px solid rgba(130,180,255,0.85)',
+        boxShadow: `0 0 ${18 + 10 * q}px rgba(90,150,255,0.5), inset 0 1px 0 rgba(255,255,255,0.25)`, opacity: Math.min(1, q * 1.5), transform: `translateX(${(1 - q) * 160}px)`}}>
+        <div style={{width: cardH * 0.52, height: cardH * 0.52, flex: 'none', borderRadius: 18, display: 'grid', placeItems: 'center', background: 'rgba(255,255,255,0.12)',
+          border: '1.5px solid rgba(200,225,255,0.5)'}}><Icon24 name={r.icon || 'check'} size={cardH * 0.28} /></div>
+        <div style={{display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0}}>
+          <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 25, color: 'rgba(225,236,255,0.82)'}}>{r.k}</div>
+          <div style={{fontFamily: SANS, fontWeight: 800, fontSize: vs, color: '#fff', textTransform: 'uppercase', whiteSpace: 'nowrap', letterSpacing: '0.005em'}}>{r.v}</div>
+        </div>
+      </div>;
+    })}
+    {pr && pr.value ? <div style={{position: 'absolute', left: 0, right: 0, top: y0 + photoH + 70, display: 'flex', justifyContent: 'center'}}>
+      <div style={{padding: '18px 56px 22px', borderRadius: 20, textAlign: 'center', background: 'linear-gradient(180deg, #B98552 0%, #8A5A32 60%, #6E4527 100%)',
+        border: '2px solid #F3CF98', boxShadow: '0 20px 44px rgba(0,0,0,0.55), 0 0 30px rgba(255,190,110,0.35)', opacity: Math.min(1, pp * 1.4),
+        transform: `scale(${0.6 + 0.4 * pp})`, position: 'relative', overflow: 'hidden'}}>
+        {pr.kicker ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 24, letterSpacing: '0.16em', color: '#FFE9C8', textTransform: 'uppercase'}}>{pr.kicker}</div> : null}
+        <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 84, lineHeight: 1.05, textTransform: 'uppercase', ...metalText(METAL.ivory)}}>{pr.value}</div>
+        <div style={{position: 'absolute', top: 0, bottom: 0, width: 120, left: `${(((t - pAt) * 0.8) % 1.4) * 100 - 20}%`, transform: 'skewX(-20deg)',
+          background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.35), transparent)'}} />
+      </div>
+    </div> : null}
+  </AbsoluteFill>;
+};
+
+/**
+ * PriceCompare — overlay: market price card (crossed out with a red X) » offer price card, at the bottom of a map shot.
+ * props: old {k, v, note}, new {k, v, note}, at 0.2, y 0.8
+ */
+export const PriceCompare: React.FC<P> = ({duration, old: oldP = {k: 'Giá thị trường', v: '25+ TỶ'}, new: newP = {k: 'Giá chào bán', v: '21,5 TỶ'}, at = 0.2, y = 0.8}) => {
+  const {frame, fps, t, W, H} = useT();
+  const o = exit(frame, fps, duration, 0.3);
+  const a = spring({frame: frame - at * fps, fps, config: {damping: 13, stiffness: 160, mass: 0.6}});
+  const x = lerp(t, at + 0.55, at + 1.0);
+  const b = spring({frame: frame - (at + 1.2) * fps, fps, config: {damping: 10, stiffness: 150, mass: 0.7}});
+  const box = (pp: number, d: any, hot: boolean) => <div style={{width: W * 0.34, padding: '22px 10px 26px', borderRadius: 20, textAlign: 'center', position: 'relative',
+    background: hot ? 'linear-gradient(180deg, #2B5BD6 0%, #12307E 100%)' : 'linear-gradient(180deg, #24407E 0%, #142A5C 100%)',
+    border: hot ? '3px solid #9CC3FF' : '2px solid rgba(150,180,240,0.6)', boxShadow: hot ? '0 0 36px rgba(110,170,255,0.6), 0 20px 40px rgba(0,0,0,0.5)' : '0 16px 30px rgba(0,0,0,0.5)',
+    opacity: Math.min(1, pp * 1.5), transform: `scale(${0.7 + 0.3 * pp})`}}>
+    <div style={{display: 'flex', justifyContent: 'center'}}><Icon24 name="money" size={40} /></div>
+    <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 26, color: 'rgba(225,236,255,0.85)', marginTop: 6}}>{d.k}</div>
+    <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 76, lineHeight: 1.05, color: '#fff'}}>{d.v}</div>
+    {d.note ? <div style={{fontFamily: SANS, fontWeight: 700, fontSize: 28, color: '#FFE08A'}}>{d.note}</div> : null}
+  </div>;
+  const x1 = x < 0.5 ? x * 2 : 1, x2 = x < 0.5 ? 0 : (x - 0.5) * 2;
+  return <AbsoluteFill style={{opacity: o, pointerEvents: 'none'}}>
+    <AbsoluteFill style={{background: `linear-gradient(180deg, transparent ${y * 100 - 22}%, rgba(4,8,18,0.75) ${y * 100 + 4}%)`, opacity: a}} />
+    <div style={{position: 'absolute', left: 0, right: 0, top: H * y, transform: 'translateY(-50%)', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: W * 0.03}}>
+      <div style={{position: 'relative'}}>{box(a, oldP, false)}
+        <svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" style={{position: 'absolute', inset: 0, overflow: 'visible'}}>
+          {x1 > 0 ? <line x1={10} y1={12} x2={10 + 80 * x1} y2={12 + 76 * x1} stroke="#FF3B3B" strokeWidth={9} strokeLinecap="round" vectorEffect="non-scaling-stroke" /> : null}
+          {x2 > 0 ? <line x1={90} y1={12} x2={90 - 80 * x2} y2={12 + 76 * x2} stroke="#FF3B3B" strokeWidth={9} strokeLinecap="round" vectorEffect="non-scaling-stroke" /> : null}
+        </svg></div>
+      <div style={{display: 'flex', gap: 2, opacity: a}}>{[0, 1, 2].map((i) => <div key={i} style={{fontFamily: SANS, fontWeight: 800, fontSize: 64, color: '#9CC3FF',
+        opacity: 0.3 + 0.7 * Math.max(0, Math.sin(t * 5 - i * 0.8))}}>›</div>)}</div>
+      {box(b, newP, true)}
+    </div>
+  </AbsoluteFill>;
+};
+
+/**
+ * LocationReel — one render for a whole location video: scenes [{comp, at, dur, props}] play in order (each comp gets
+ * its own clock), layers [{comp, at, dur, props}] sit on top (PriceCompare, StatTitle…), flashes [t] = short white flashes
+ * on the big cuts, badge {text, sub} = a small brand plate top-left.
+ */
+export const LocationReel: React.FC<P> = ({scenes = [], layers = [], flashes = [], badge}) => {
+  const {fps, t, H} = useT();
+  const seq = (it: any, i: number, key: string) => {
+    const C = ESTATE_COMPS[it.comp];
+    if (!C) return null;
+    return <Sequence key={key + i} from={Math.round(it.at * fps)} durationInFrames={Math.max(1, Math.round(it.dur * fps))} layout="absolute-fill">
+      <C {...(it.props || {})} duration={it.dur} />
+    </Sequence>;
+  };
+  const fl = flashes.reduce((m: number, f: number) => Math.max(m, Math.abs(t - f) < 0.12 ? 1 - Math.abs(t - f) / 0.12 : 0), 0);
+  return <AbsoluteFill style={{background: '#000'}}>
+    {scenes.map((s: any, i: number) => seq(s, i, 's'))}
+    {layers.map((s: any, i: number) => seq(s, i, 'l'))}
+    {fl > 0 ? <AbsoluteFill style={{background: '#fff', opacity: fl * 0.8}} /> : null}
+    {badge ? <div style={{position: 'absolute', top: H * 0.05, left: 50, display: 'flex', flexDirection: 'column', padding: '10px 22px', borderRadius: 14,
+      background: 'rgba(6,12,26,0.6)', border: '1px solid rgba(255,255,255,0.18)'}}>
+      <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 30, color: '#fff'}}>{badge.text}</div>
+      {badge.sub ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 22, color: '#FFD98A'}}>{badge.sub}</div> : null}
+    </div> : null}
+  </AbsoluteFill>;
+};
+
+export const ESTATE_COMPS: Record<string, React.FC<any>> = {GeoMap, Building3D, FloorPlan2D, LotCard, GlobeIntro, KnockoutText, InvertTitle, LensFlare, TrackedPlot, LuxLabel, StatTitle, StepTimeline, CtaChecklist, TagLabel, PlotSpotlight, RunTitle, SpecSheet, PriceCompare, LocationReel};

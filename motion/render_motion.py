@@ -28,7 +28,7 @@ CACHE_ROOT = Path(os.environ["MH_MOTION_CACHE"]) if os.environ.get("MH_MOTION_CA
 PUBLIC_IN = HERE / "public" / "_in"
 IMG_EXT = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".gif", ".mp4", ".mov", ".webm", ".m4v"}  # videos: B-roll inside HUD cards
 COMPS = {"HudChapter", "NeonTunnel",  # HUD pack (src/blue/Hud.tsx)
-         "GeoMap", "Building3D", "FloorPlan2D", "LotCard", "GlobeIntro", "KnockoutText", "InvertTitle", "LensFlare", "TrackedPlot", "LuxLabel", "StatTitle", "StepTimeline", "CtaChecklist", "TagLabel", "PlotSpotlight", "RunTitle",  # ESTATE pack (src/blue/Estate.tsx)
+         "GeoMap", "Building3D", "FloorPlan2D", "LotCard", "GlobeIntro", "KnockoutText", "InvertTitle", "LensFlare", "TrackedPlot", "LuxLabel", "StatTitle", "StepTimeline", "CtaChecklist", "TagLabel", "PlotSpotlight", "RunTitle", "SpecSheet", "PriceCompare", "LocationReel",  # ESTATE pack (src/blue/Estate.tsx)
          "ExplainCanvas", "WordStack",  # NARRATE pack (src/blue/Narrate.tsx)
          "SpacedCaps",  # TEXT pack addition (src/blue/Text.tsx)
          "Text3D", "WeaveText", "ProjectText", "MetalText", "GlassText", "NeonText", "WriteOn", "SliceText", "WeightPulse", "DustText", "PunchWord", "DocLabel", "QuoteCard", "MarqueeRows", "TrackLabel", "RiseText", "MirrorText", "FocusText", "Odometer", "SealBadge", "CubeFlip", "RaysTitle", "InkText", "RansomText", "AIChat", "BeatText",  # TEXT pack (src/blue/Text.tsx)
@@ -121,8 +121,12 @@ def target_path(comp: str, props: dict, duration: float, width: int = 1080, heig
 
 def render(comp: str, props: dict, duration: float, width: int = 1080, height: int = 1920, fps: int = 30,
            cache_dir: str | Path | None = None, root: str | Path = ".", still: float | None = None,
-           out: str | Path | None = None, bundle: str | Path | None = None) -> Path:
+           out: str | Path | None = None, bundle: str | Path | None = None, codec: str = "prores") -> Path:
+    """codec "h264" writes an opaque MP4 (whole videos such as LocationReel) instead of the ProRes 4444 overlay."""
     path, full = target_path(comp, props, duration, width, height, fps, cache_dir, root, still)
+    if codec == "h264" and still is None:
+        path = path.with_suffix(".mp4")
+        full = {**full, "codec": "h264"}  # Root.tsx drops the ProRes defaults for this composition
     path.parent.mkdir(parents=True, exist_ok=True)
     target = Path(out) if out else path
     if target.exists() and not out:
@@ -151,9 +155,11 @@ def render(comp: str, props: dict, duration: float, width: int = 1080, height: i
         cmd = [_npx(), "remotion", "still", entry, comp, str(target.resolve()), f"--props={pfile.resolve()}",
                f"--frame={int(still * fps)}", "--image-format=png", "--log=error"]
     else:
-        cmd = [_npx(), "remotion", "render", entry, comp, str(target.resolve()), f"--props={pfile.resolve()}",
+        cmd = ([_npx(), "remotion", "render", entry, comp, str(target.resolve()), f"--props={pfile.resolve()}",
+                "--codec=h264", "--crf=16", "--image-format=jpeg", "--jpeg-quality=92", "--muted", "--log=error"] if codec == "h264" else
+               [_npx(), "remotion", "render", entry, comp, str(target.resolve()), f"--props={pfile.resolve()}",
                "--codec=prores", "--prores-profile=4444", "--pixel-format=yuva444p10le", "--image-format=png",
-               "--muted", "--log=error"]
+               "--muted", "--log=error"])
     r = subprocess.run(cmd, cwd=str(HERE), capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0 or not target.exists():
         raise RuntimeError(f"Remotion failed for {comp}:\n{(r.stderr or r.stdout)[-2500:]}")

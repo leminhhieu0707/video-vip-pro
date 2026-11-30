@@ -415,6 +415,8 @@ def superres_level(lv: dict, cu: float, cv: float, outdir: Path, tiles: int = 6)
             "du": (box[2] - box[0]) / W0 * lv["du"], "dv": (box[3] - box[1]) / H0 * lv["dv"]}
 
 
+OVERPASS = ("https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter", "https://overpass.kumi.systems/api/interpreter")  # busy / down mirrors are skipped
 MAJOR = {"motorway", "trunk", "primary", "secondary", "tertiary", "motorway_link", "trunk_link", "primary_link"}
 
 
@@ -423,21 +425,21 @@ def osm_vector(lat: float, lon: float, radius: float, b_radius: float) -> dict:
     q = f"""[out:json][timeout:60];
 (way["highway"~"motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|motorway_link|trunk_link|primary_link"](around:{radius:.0f},{lat},{lon});
  way["natural"="water"](around:{radius:.0f},{lat},{lon}); way["waterway"="riverbank"](around:{radius:.0f},{lat},{lon});
+ way["waterway"~"^(river|canal)$"](around:{radius * 1.6:.0f},{lat},{lon});
  way["leisure"="park"](around:{radius:.0f},{lat},{lon}); way["landuse"~"grass|recreation_ground"](around:{radius:.0f},{lat},{lon});
  way["building"](around:{b_radius:.0f},{lat},{lon}););
 out geom tags;"""
     d, last = None, None
-    for ep in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter",
-               "https://overpass.private.coffee/api/interpreter"):
+    for ep in OVERPASS:
         try:
-            d = _post(ep, {"data": q}, timeout=120)
+            d = _post(ep, {"data": q}, timeout=90)
             break
         except Exception as e:  # noqa: BLE001  (busy mirror: try the next one)
             last = e
     if d is None:
         raise SystemExit(f"OpenStreetMap (Overpass) không trả lời: {last}")
     tol = 0.6 / (256 * 2 ** 17)
-    out = {"roads": [], "water": [], "parks": [], "buildings": []}
+    out = {"roads": [], "water": [], "parks": [], "buildings": [], "rivers": []}
     for el in d.get("elements", []):
         g = el.get("geometry") or []
         if len(g) < 2:
@@ -452,6 +454,8 @@ out geom tags;"""
         elif "building" in tg:
             lv = tg.get("building:levels")
             out["buildings"].append({"pts": pts, "levels": int(lv) if str(lv).isdigit() else None})
+        elif tg.get("waterway") in ("river", "canal"):
+            out["rivers"].append(pts)
         elif tg.get("natural") == "water" or tg.get("waterway") == "riverbank":
             out["water"].append(pts)
         else:

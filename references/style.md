@@ -465,6 +465,44 @@ Type scale on a 1080-wide frame (never smaller on a phone video): number 190–2
 Icons: pin, home, cart, star, bridge, wave, plane, school, hospital, tree, train, flag, tag, plan, calendar, chat, key, pool, check, search, chart, money, users, bolt, shield, heart, car, clock, sun, doc, phone.
 Story order that works: hook number or location → map + pins (tiện ích, khoảng cách) → quy mô / mật độ / cảnh quan numbers on the project → tiện ích + phân khu tags → căn hộ / tầng → giá từ → chính sách thanh toán → CTA checklist → contact.
 
+## LOCATION REEL — "nhập vị trí là ra video" (`scripts/estate_auto.py` + `LocationReel`, 30/11/2026)
+
+Learnt from the trend reels sold as "skill 99k, nhập vị trí là có video" (trend 11/2026, Claude vs Antigravity): no footage,
+no voice, 35–40 s of map + listing cards on music. Ours does it on real data in one command:
+
+    python -X utf8 scripts/estate_auto.py --address "52 Trần Quang Khải, Tân Định, TP.HCM" -o work/x
+    python -X utf8 scripts/estate_auto.py listing.json -o work/x --stills 4,10,17,23,29,34     # check frames first
+    python -X utf8 scripts/estate_auto.py listing.json -o work/x                                # -> location_reel.mp4
+
+`listing.json` (schema in the script docstring): `address` or `at` [lat, lon] (a Google Maps pin is the most exact), `photo`
+(the house), `title`, `kicker`, `specs` [{k, v}] (icons guessed from k), `price` {kicker, value}, `compare` {old, new},
+`radius_km`, `landmarks` (else nearest airport + a famous place 1–6 km away), `music` (file | {"suno": style} | none = soft bed),
+`badge`. Data: Nominatim (ward + city boundaries), Overpass (amenities ≥ 230 m apart, main roads, rivers), OSRM routes,
+Esri imagery, Wikimedia Commons photos of the places (authors → `credits.txt`, paste in the caption). Always read the
+printed amenity list: OSM names can be odd (fix in `landmarks` or drop by giving `amenities: 4`).
+
+Scene order (each is one GeoMap / comp inside `LocationReel`, times auto):
+1. clouds part (`clouds_until`) → the city lights up gold with its name lying on it (`areas`) → dive to the ward, gold slab
+   rises with the ward name, settles to a dotted outline (`keep`) → the house photo pin drops (`photo_pin`).
+2. routes to the landmarks draw with photo cards (pin_style `photo`: photo + navy ribbon kicker/NAME + "~8 phút · 5,2 km").
+3. `SpecSheet`: navy blueprint, house photo framed left, glass cards slide in one by one, copper price plaque with a shine.
+4. main named roads light up gold one by one with navy name plates (`glow_roads`), amenity photo cards pop.
+5. scan ring (`radar_at`, `radar_r`, `radar_label` "BÁN KÍNH 1 KM", sweeping beam + grid), amenity icon pins (`IconPin`)
+   with light lines from the house (`spokes_at`).
+6. rivers / canals glow cyan (`river_at`) + `PriceCompare` (market price crossed out with a red X » offer price).
+
+New GeoMap props: `clouds_until`, `areas` [{ring (u,v), name, at, until, lift 0.05, keep, name_size, name_rot, opacity}],
+`photo_pin` {src, at, until, w, h, name, kicker}, `glow_roads` [{name, segs, label_at}] + `glow_roads_at`, `glow_step`,
+`glow_labels`, `river_at` (needs geo.py vector → `rivers`), `radar_at` / `radar_r` (mercator units = m / mpu) / `radar_label`,
+`spokes_at`, `pins_only` [names], `pin_photo`, pin_style `photo`; pois may carry `label` (short name shown, `name` stays the
+unique key). New comps: `SpecSheet` {photo, rows [{icon, k, v}], price, title, kicker, at, step}, `PriceCompare` {old, new, at, y},
+`LocationReel` {scenes [{comp, at, dur, props}], layers, flashes, badge} (render_motion `codec="h264"` writes the MP4 directly).
+
+Make it ours, not the reel's: real km / minutes on every card, real photos of the places, the ward from OSM (label it
+"ranh phường theo OpenStreetMap" if the viewer could take it as a legal boundary), credits kept. Never fake a price: the
+`compare` numbers come from the user. Rendering note: the coarse satellite levels are skipped once a finer one is in
+(a 300 000-px plane made Chrome mis-sort 3D layers), and the gold slab is drawn flat in SVG with the roof shifted by the tilt.
+
 ## PlotSpotlight — the plot shot that is ours (`Estate.tsx`, 11/2026)
 
 The trend plot edits (glow outline, B&W outside, "ground lifting", call-outs) each do one trick. `PlotSpotlight` tells the plot in three beats on real footage (flycam, GES, or `tools/make_flycam.py`-style virtual flycam over the satellite mosaic):

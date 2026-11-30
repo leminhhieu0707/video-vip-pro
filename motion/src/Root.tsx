@@ -12,15 +12,15 @@ import {NARRATE_COMPS} from './blue/Narrate';
 const FPS = 30;
 
 // Duration, size and fps come from the props render_motion.py passes, so one composition serves any clip length.
-const meta: CalculateMetadataFunction<Base & {fps?: number}> = async ({props}) => ({
+// props.codec === 'h264': a whole opaque video (LocationReel) instead of a transparent ProRes overlay.
+const meta: CalculateMetadataFunction<Base & {fps?: number; codec?: string}> = async ({props}) => ({
   durationInFrames: Math.max(1, Math.round((props.duration || 3) * (props.fps || FPS))),
   fps: props.fps || FPS,
   width: props.width || 1080,
   height: props.height || 1920,
-  defaultCodec: 'prores',
-  defaultVideoImageFormat: 'png',
-  defaultPixelFormat: 'yuva444p10le',
-  defaultProResProfile: '4444',
+  ...(props.codec === 'h264'
+    ? {defaultCodec: 'h264' as const, defaultVideoImageFormat: 'jpeg' as const, defaultPixelFormat: 'yuv420p' as const}
+    : {defaultCodec: 'prores' as const, defaultVideoImageFormat: 'png' as const, defaultPixelFormat: 'yuva444p10le' as const, defaultProResProfile: '4444' as const}),
 });
 
 const common = {durationInFrames: 90, fps: FPS, width: 1080, height: 1920, calculateMetadata: meta};
