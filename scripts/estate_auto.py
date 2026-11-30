@@ -17,20 +17,34 @@ listing.json (everything but the address is optional):
   "landmarks": ["Sân bay Tân Sơn Nhất", "Chợ Bến Thành"],   # route cards; default = nearest airport + a famous place 1–6 km away
   "music": "nhac.mp3" | {"suno": "modern luxury real estate, deep pulse, piano"} | null (soft generated bed),
   "env": "C:/path/.env",                                    # KIE_API_KEY for suno
-  "badge": {"text": "Tên môi giới", "sub": "SĐT"}
+  "badge": {"text": "Tên môi giới", "sub": "SĐT"},
+  "voice": {"engine": "edge"} | {"engine": "vbee", "env": ".vbee.env", "code": "...", "speed": 1.05} | {"engine": "gemini", "voice": "Algieba"} | false,
+                                                            # vbee fails -> gemini (KIE, needs "env") -> edge (free, flaky)
+  "script": {"intro": "...", "routes": "...", "spec": "...", "roads": "...", "sun": "...", "reach": "...", "price": "..."},  # own words
+  "facing": "Đông Nam",                                     # else guessed from the nearest road (the house faces it)
+  "reach": "iso" | "none",                                  # 5/10/15-minute drive areas (OSRM), "iso_min": [5, 10, 15]
+  "plans": [{"image": "qh.jpg", "points": [[px, py, lat, lon] x4]}],   # planning map laid on the satellite (geo.py)
+  "parallax": true, "captions": true, "buildings_m": 320
 }
 
 What it does (all free data, cached): Nominatim (address, ward + city boundaries), Overpass (amenities, main roads,
 rivers), OSRM (driving routes, km, minutes), Esri imagery (credit stays on screen), Wikimedia Commons photos of the
 amenities (authors + licences written to credits.txt — paste them in the caption). Distances say "~"; the ward
 boundary is OpenStreetMap's, not a legal plot.
-Scenes: clouds → city lights up gold → dive to the ward (gold slab, name lying on it) → house photo pin → routes to the
-landmarks with photo cards → spec sheet → main roads light up with name plates + amenity photos → scan ring + amenity
-pins with light lines → rivers glow + price compare. Rendered in one Remotion pass (LocationReel), then music + SFX.
+v2 (30/11/2026): the voice-over is written from the data (one line per beat) and read by TTS; every beat lasts as long as
+its line, the beat starts snap to the music's beats (Suno + beats.py), captions follow the voice, the music ducks under it.
+Three shots only, each one continuous camera:
+  MAP A  clouds → city lights up gold → dive to the ward (gold slab, name on it) → house photo pin → routes to the landmarks
+         with photo cards → the camera flies along the airport road back to the house
+  SPEC   spec sheet with the house photo in 2.5D (parallax.py) and the price plaque
+  MAP B  main roads light up with name plates, amenity photo / icon pins with light lines → dive to the plot: its outline
+         draws, the house rises floor by floor, OSM buildings around rise in 3D, compass + sun path + facing plate →
+         pull out to the 5/10/15-minute drive areas, rivers glow → price compare + call to action.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -300,8 +314,60 @@ def road_plates(vector: dict, su: float, sv: float, mpu: float, n: int = 4, clip
     return [{k: v for k, v in r.items() if k != "d"} for r in res]
 
 
-# ------------------------------------------------------------------ main build
-def build(cfg: dict, out: Path) -> dict:
+# ------------------------------------------------------------------ the house: lot, facing, sun
+SUN_SUB = {"Đông": "sáng đón nắng nhẹ, chiều mát", "Đông Nam": "đón nắng sớm, gió mát quanh năm", "Đông Bắc": "nắng sáng dịu, mát mẻ",
+           "Nam": "đón gió nam mát, ít nắng gắt", "Tây Nam": "thoáng gió, đón hoàng hôn", "Tây": "đón ánh hoàng hôn rực rỡ",
+           "Tây Bắc": "chiều có nắng, nên có lam che", "Bắc": "mát mẻ quanh năm"}
+
+
+def num_in(specs: list, words: tuple, pat: str, default: float) -> float:
+    for r in specs or []:
+        txt = f"{r.get('k', '')} {r.get('v', '')}".lower()
+        if any(w in txt for w in words):
+            m = re.search(pat, txt)
+            if m:
+                return float(m.group(1).replace(",", "."))
+    return default
+
+
+def lot_and_facing(vector: dict, su: float, sv: float, mpu: float, width: float, depth: float) -> dict | None:
+    """The plot as a width × depth rectangle against the nearest road (OSM), and the direction it faces (towards that road).
+    A street-address geocode sits on the road itself: then the lot goes on the left side of the road, ~5 m from its centre line."""
+    to_m = lambda q: ((q[0] - su) * mpu, -(q[1] - sv) * mpu)  # local metres: x east, y north
+    best = None
+    for r in vector.get("roads", []):
+        pts = [to_m(q) for q in r["pts"]]
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            dx, dy = bx - ax, by - ay
+            L2 = dx * dx + dy * dy or 1e-9
+            tt = max(0.0, min(1.0, (-ax * dx - ay * dy) / L2))
+            qx, qy = ax + dx * tt, ay + dy * tt
+            d = math.hypot(qx, qy)
+            if best is None or d < best[0]:
+                best = (d, qx, qy, dx, dy, r.get("name", ""))
+    if not best:
+        return None
+    d, qx, qy, dx, dy, name = best
+    L = math.hypot(dx, dy) or 1.0
+    tx, ty = dx / L, dy / L
+    if d < 7:
+        nx, ny = -ty, tx
+        off = 5.0
+    else:
+        nx, ny = -qx / d, -qy / d
+        off = min(5.0, d * 0.5)
+    fx, fy = qx + nx * off, qy + ny * off
+    hw = width / 2
+    ring_m = [(fx + tx * hw, fy + ty * hw), (fx - tx * hw, fy - ty * hw), (fx - tx * hw + nx * depth, fy - ty * hw + ny * depth),
+              (fx + tx * hw + nx * depth, fy + ty * hw + ny * depth)]
+    cx, cy = fx + nx * depth / 2, fy + ny * depth / 2
+    bearing = math.degrees(math.atan2(-nx, -ny)) % 360
+    return {"ring": [[su + x / mpu, sv - y / mpu] for x, y in ring_m], "center": [su + cx / mpu, sv - cy / mpu],
+            "facing_deg": round(bearing, 1), "facing": geo.facing_name(bearing), "road": name}
+
+
+# ------------------------------------------------------------------ gather (data + map)
+def gather(cfg: dict, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     root = Path(cfg.get("_root", "."))
     if cfg.get("at"):
@@ -319,11 +385,10 @@ def build(cfg: dict, out: Path) -> dict:
     city = reverse(lat, lon, 5, polygon=0.002)
     ward_ring = merc_ring(ring_of(ward.get("geojson", {})), 120)
     city_ring = merc_ring(ring_of(city.get("geojson", {})), 140)
-    ward_name = strip_admin(ward_full or ward.get("name", "")).upper()
+    ward_name = strip_admin(ward_full or ward.get("name", ""))
     city_name = strip_admin(city_full or city.get("name", ""))
     city_label = ("TP. " + city_name if city_full.startswith("Thành phố") else city_name).upper()
 
-    # amenities + landmarks + photos
     photos_dir = out / "photos"
     credits: list[str] = []
     amen = pick_amenities(amenities(lat, lon, float(cfg.get("amenity_m", 1500))), int(cfg.get("amenities", 5)))
@@ -351,7 +416,6 @@ def build(cfg: dict, out: Path) -> dict:
     for p in pois:
         print(f"[tiện ích] {p['_kicker']} · {p['_label']}" + (" (có ảnh)" if p["_photo"] else ""))
 
-    # zooms
     su, sv = geo.merc(lat, lon)
     mpu = geo.meters_per_unit(lat)
     cb = bbox(city_ring) if city_ring else (su - 0.002, sv - 0.002, su + 0.002, sv + 0.002)
@@ -361,114 +425,361 @@ def build(cfg: dict, out: Path) -> dict:
     lm_pts = [geo.merc(*p["at"]) for p in pois if p.get("route")] + [(su, sv)]
     lb = bbox([list(q) for q in lm_pts])
     z_routes = min(z_fit(lb[2] - lb[0], lb[3] - lb[1], 0.52, 0.36), 15)
-    R = float(cfg.get("radius_km", 1)) * 1000 / mpu
-    z_radius = z_fit(2 * R, 2 * R, 0.86, 0.55)
-    levels = sorted({max(6, int(z_city)), int(z_city) + 2, 13, 15, 17} | ({11} if z_city < 10 else set()))
-    levels = [z for z in levels if z <= 17]
+    levels = sorted({max(6, int(z_city)), int(z_city) + 2, 13, 15, 17, 19} | ({11} if z_city < 10 else set()))
+    reach = cfg.get("reach", "iso")
     spec = {"site": {"name": cfg.get("title", ward_name), "at": [lat, lon]}, "pois": [{k: v for k, v in p.items() if not k.startswith("_")} for p in pois],
-            "levels": levels, "max_tiles": 220, "vector": {"radius_m": 1500, "buildings_m": 1},
+            "levels": levels, "max_tiles": 230, "vector": {"radius_m": 1500, "buildings_m": float(cfg.get("buildings_m", 320))},
             "camera": [{"t": 0, "at": [lat, lon], "z": z_city, "tilt": 0}, {"t": 1, "at": [lat, lon], "z": z_ward, "tilt": 30},
-                       {"t": 2, "at": [lat, lon], "z": 17, "tilt": 45}]}
+                       {"t": 2, "at": [lat, lon], "z": 17, "tilt": 45}, {"t": 3, "at": [lat, lon], "z": 19.4, "tilt": 58}]}
+    if reach == "iso":
+        spec["isochrone_min"] = cfg.get("iso_min", [5, 10, 15])
+    if cfg.get("plans"):
+        spec["plans"] = cfg["plans"]
+        spec["_root"] = str(root)
+    # the follow flight along the first route needs mid-zoom imagery all along the road
+    gm0 = None
+    if pois and pois[0].get("route"):
+        try:
+            rt = geo.route((lat, lon), tuple(pois[0]["at"]))
+            for i, q in enumerate(rt["line"][:: max(1, len(rt["line"]) // 6)]):
+                spec["camera"].append({"t": 4 + i, "at": list(q), "z": 15.3, "tilt": 55})
+        except Exception as e:  # noqa: BLE001
+            print(f"[geo] không lấy được đường bay: {e}", file=sys.stderr)
     gm = geo.build(spec, out / "geo", W, H)
-    for p, gp in zip(pois, gm["pois"]):  # card fields
-        gp.update({"kicker": p["_kicker"], "glyph": p["_icon"], "photo": p["_photo"]})
-        gp["label"] = p["_label"]
-    # cards show the short name ("Tân Định") under the kicker ("Chợ"); routes look pois up by name, so keep both in sync
-    # gp["name"] stays the unique full name (routes / pins_only match on it); cards show gp["label"] under the kicker
-    credit = gm["credit"] + (" · Ảnh địa điểm: Wikimedia Commons" if credits else "")
+    for p, gp in zip(pois, gm["pois"]):
+        gp.update({"kicker": p["_kicker"], "glyph": p["_icon"], "photo": p["_photo"], "label": p["_label"]})
     plates = road_plates(gm.get("vector", {}), su, sv, mpu)
     print(f"[đường] {', '.join(p['name'] for p in plates) or '(OSM không có tên đường lớn quanh đây)'}")
+    width = num_in(cfg.get("specs"), ("mặt tiền", "ngang"), r"(\d+(?:[.,]\d+)?)\s*m", 5.0)
+    depth = num_in(cfg.get("specs"), ("dài", "sâu", "diện tích"), r"x\s*(\d+(?:[.,]\d+)?)", 18.0)
+    floors = int(num_in(cfg.get("specs"), ("tầng",), r"(\d+)\s*tầng", 4))
+    lot = lot_and_facing(gm.get("vector", {}), su, sv, mpu, width, depth)
+    if lot and cfg.get("facing"):
+        lot["facing"] = cfg["facing"]
+        lot["facing_deg"] = {"Bắc": 0, "Đông Bắc": 45, "Đông": 90, "Đông Nam": 135, "Nam": 180, "Tây Nam": 225, "Tây": 270, "Tây Bắc": 315}.get(cfg["facing"], lot["facing_deg"])
+    if lot:
+        print(f"[nhà] mặt tiền {width:g} m × {depth:g} m, {floors} tầng, hướng {lot['facing']} (ra đường {lot['road'] or '?'})")
+        gm["site"]["u"], gm["site"]["v"] = lot["center"]
+        gm["site"]["ring"] = lot["ring"]
+    return {"cfg": cfg, "root": root, "out": out, "lat": lat, "lon": lon, "su": gm["site"]["u"], "sv": gm["site"]["v"], "mpu": mpu, "gm": gm,
+            "ward_ring": ward_ring, "city_ring": city_ring, "ward_name": ward_name, "city_name": city_name, "city_label": city_label,
+            "wb": wb, "lb": lb, "z_city": z_city, "z_ward": z_ward, "z_routes": z_routes, "plates": plates, "lot": lot, "floors": floors,
+            "credits": credits, "reach": reach}
 
+
+# ------------------------------------------------------------------ voice-over
+def speak(s: str) -> str:
+    """written → spoken Vietnamese for the TTS (captions keep the written form)"""
+    s = re.sub(r"(\d+(?:,\d+)?)\s*\+", r"hơn \1", s)
+    s = s.replace("m²", " mét vuông").replace("m2", " mét vuông")
+    s = re.sub(r"(\d)\s*m\b", r"\1 mét", s)
+    s = re.sub(r"(\d)\s*x\s*(\d)", r"\1 nhân \2", s)
+    s = s.replace("/tháng", " một tháng").replace("(TL)", "còn thương lượng").replace("TL", "thương lượng")
+    s = s.replace(" + ", " và ").replace("+", " và ").replace(" - ", ", ").replace("TP.", "thành phố").replace("TP ", "thành phố ")
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def join_vi(items: list[str]) -> str:
+    items = [x for x in items if x]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " và " + items[-1] if items else ""
+
+
+def voice_lines(ctx: dict) -> dict:
+    cfg, gm = ctx["cfg"], ctx["gm"]
+    title = cfg.get("title") or "Nhà phố"
+    routes = [p for p in gm["pois"] if p.get("line")]
+    near = [p for p in gm["pois"] if not p.get("line")]
+    city_sp = ("Thành phố " + ctx["city_name"]) if ctx["city_label"].startswith("TP.") else ctx["city_name"]
+    L = {"intro": f"{title} ngay phường {ctx['ward_name']}, {city_sp}."}
+    if routes:
+        L["routes"] = "Chỉ " + join_vi([f"khoảng {p['min']} phút tới {p['kicker'].lower()} {p['label']}" for p in routes]) + "."
+    if cfg.get("specs"):
+        low1 = lambda x: x[:1].lower() + x[1:] if len(x) > 1 and not x[1:2].isupper() else x
+        sp = ", ".join(f"{r['k'].lower()} {low1(r['v'])}" for r in cfg["specs"])
+        pr = cfg.get("price")
+        if pr:
+            pv = pr if isinstance(pr, str) else f"{(pr.get('kicker') or 'giá').lower()} {pr['value']}"
+            sp += f". Đang có {pv}"
+        L["spec"] = sp[0].upper() + sp[1:] + "."
+    if ctx["plates"] or near:
+        a = f"Nằm giữa các trục {join_vi([p['name'] for p in ctx['plates'][:3]])}" if ctx["plates"] else "Xung quanh"
+        b = join_vi([f"{p['kicker'].lower()} {p['label']}" for p in near[:3]])
+        L["roads"] = (f"{a}, gần {b}." if ctx["plates"] else f"Xung quanh có {b}.") if b else a + "."
+    if ctx["lot"]:
+        L["sun"] = f"Nhà hướng {ctx['lot']['facing']}, {SUN_SUB.get(ctx['lot']['facing'], 'thoáng mát')}."
+    if ctx["reach"] == "iso" and ctx["gm"].get("iso"):
+        L["reach"] = f"Trong {ctx['gm']['iso'][-1]['min']:g} phút lái xe, mọi tiện ích đều trong tầm tay."
+    cmp_ = cfg.get("compare")
+    if cmp_:
+        note = cmp_["new"].get("note", "")
+        L["price"] = f"Giá thị trường {cmp_['old']['v']}, nay chỉ còn {cmp_['new']['v']} {note}. Liên hệ ngay để xem nhà."
+    else:
+        L["price"] = "Liên hệ ngay để xem nhà."
+    L.update(cfg.get("script") or {})  # the user's own words win
+    return L
+
+
+def tts_line(text: str, wav: Path, vcfg: dict, root: Path) -> float:
+    if not wav.exists():
+        eng = vcfg.get("engine", "edge")
+        if eng == "vbee":
+            import time
+            import urllib.request
+            envp = Path(vcfg.get("env", ""))
+            envp = envp if envp.is_absolute() else root / envp
+            env = dict(l.split("=", 1) for l in envp.read_text(encoding="utf-8").splitlines() if "=" in l)
+            hd = {"Authorization": f"Bearer {env['VBEE_TOKEN'].strip()}", "App-Id": env["VBEE_APP_ID"].strip(), "Content-Type": "application/json",
+                  "User-Agent": "Mozilla/5.0"}
+
+            def call(url, body=None):
+                req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None, headers=hd,
+                                             method="POST" if body is not None else "GET")
+                return json.load(urllib.request.urlopen(req, timeout=60))
+            r = call("https://api.vbee.vn/v1/tts", {"text": text, "voiceCode": vcfg.get("code", "hn_male_manhdung_full_24k-st"), "mode": "async",
+                                                    "outputFormat": "wav", "speed": float(vcfg.get("speed", 1.05)), "webhookUrl": "https://example.com/hook"})
+            rid = (r.get("result") or r).get("requestId")
+            for _ in range(90):
+                time.sleep(1.5)
+                st = call(f"https://api.vbee.vn/v1/tts/requests/{rid}")
+                st = st.get("result") or st
+                if st.get("status") == "COMPLETED":
+                    urllib.request.urlretrieve(st["audioLink"], wav)
+                    break
+                if st.get("status") in ("FAILURE", "FAILED", "ERROR"):
+                    raise RuntimeError(f"Vbee: {st}")
+            else:
+                raise TimeoutError("Vbee chậm quá")
+        elif eng == "gemini":  # Gemini TTS on KIE.AI (KIE_API_KEY from "env"), a few credits per line
+            import time
+            import urllib.request
+            import footage
+            key = footage.kie_key(vcfg.get("kie_env"))
+            hd = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+
+            def kcall(url, body=None):
+                req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, headers=hd, method="POST" if body else "GET")
+                return json.load(urllib.request.urlopen(req, timeout=60))
+            turn = {"speaker_id": "Speaker 1", "text": text, "style": vcfg.get("style", "Giọng nam quảng cáo bất động sản, rõ ràng, tự tin, nhịp nhanh vừa, hào hứng")}
+            r = kcall("https://api.kie.ai/api/v1/jobs/createTask", {"model": vcfg.get("model", "google/gemini-3-8-flash-tts"), "input": {"temperature": 1.0,
+                      "speakers": [{"speaker_id": "Speaker 1", "voice_name": vcfg.get("voice", "Algieba")}], "dialogue_turns": [turn]}})
+            if r.get("code") != 200:
+                raise RuntimeError(f"KIE TTS: {r}")
+            tid = r["data"]["taskId"]
+            for _ in range(120):
+                time.sleep(3)
+                rec = kcall(f"https://api.kie.ai/api/v1/jobs/recordInfo?taskId={tid}")["data"]
+                if rec.get("state") == "success":
+                    raw = wav.with_suffix(".src")
+                    urllib.request.urlretrieve(json.loads(rec["resultJson"])["resultUrls"][0], raw)
+                    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(raw), str(wav)], check=True)
+                    break
+                if rec.get("state") == "fail":
+                    raise RuntimeError(f"KIE TTS fail: {rec.get('failMsg')}")
+            else:
+                raise TimeoutError("KIE TTS chậm quá")
+        else:
+            import asyncio
+            import tts as edge
+            mp3 = wav.with_suffix(".mp3")
+            for tr in range(5):  # the free Edge service drops requests now and then
+                try:
+                    asyncio.run(edge.synth_line(text, vcfg.get("voice", "vi-VN-NamMinhNeural"), vcfg.get("rate", "+12%"), "+0Hz", mp3))
+                    break
+                except Exception:  # noqa: BLE001
+                    if tr == 4:
+                        raise
+                    import time
+                    time.sleep(1.5 + tr)
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(mp3), str(wav)], check=True)
+        # trim the silence the engines leave at both ends
+        tmp = wav.with_name(wav.stem + "_t.wav")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(wav), "-af",
+                        "silenceremove=start_periods=1:start_threshold=-45dB,areverse,silenceremove=start_periods=1:start_threshold=-45dB,areverse",
+                        str(tmp)], check=True)
+        tmp.replace(wav)
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)], capture_output=True, text=True)
+    return float(r.stdout.strip() or 0)
+
+
+def chunks_for(text: str, t0: float, dur: float, maxc: int = 26) -> list[dict]:
+    words, cur, parts = text.split(), [], []
+    for w in words:
+        if cur and len(" ".join(cur + [w])) > maxc:
+            parts.append(" ".join(cur))
+            cur = []
+        cur.append(w)
+        if w.endswith((",", ".")) and len(" ".join(cur)) > maxc * 0.45:
+            parts.append(" ".join(cur))
+            cur = []
+    if cur:
+        parts.append(" ".join(cur))
+    tot = sum(len(p) for p in parts) or 1
+    out, t = [], t0
+    for p in parts:
+        d = dur * len(p) / tot
+        out.append({"t0": round(t, 3), "t1": round(t + d, 3), "text": p.rstrip(",.- ").rstrip(" -")})
+        t += d
+    return out
+
+
+# ------------------------------------------------------------------ layout (timeline from the voice lengths, snapped to beats)
+def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
+    cfg, gm, out = ctx["cfg"], ctx["gm"], ctx["out"]
+    su, sv, mpu = ctx["su"], ctx["sv"], ctx["mpu"]
+    root = ctx["root"]
+    nb = (lambda x: next((b for b in beats if b >= x - 0.02), x) if beats and x - 0.5 < beats[-1] else x) if beats else (lambda x: x)
+    dur = lambda k: vo.get(k, {}).get("dur", 0.0)
+    credit = gm["credit"] + (" · Ảnh địa điểm: Wikimedia Commons" if ctx["credits"] else "")
     base = {k: gm[k] for k in ("levels", "site", "pois", "scale", "mpu") if k in gm}
-    base.update({"credit": credit, "look": "agency", "clean": True, "clean_dim": 0.62, "compass": False, "pin_style": "photo", "pin_scale": 0.95,
-                 "handheld": 0.5, "vector": {"roads": [], "water": [], "parks": [], "buildings": [], "rivers": gm.get("vector", {}).get("rivers", [])}})
+    vec = gm.get("vector", {})
+    base.update({"credit": credit, "look": "agency", "clean": True, "clean_dim": 0.8, "compass": False, "pin_style": "photo", "pin_scale": 0.95,
+                 "handheld": 0.45, "vector": {"roads": [], "water": [], "parks": [], "rivers": vec.get("rivers", []), "buildings": vec.get("buildings", [])}})
     house = str((root / cfg["photo"]).resolve()) if cfg.get("photo") else None
-    ppin = {"src": house, "at": 0.0, "w": 250, "h": 180} if house else None
-    cam = lambda t, z, tilt=0, rot=0, du=0.0, dv=0.0: {"t": t, "u": su + du, "v": sv + dv, "z": z, "tilt": tilt, "rot": rot}
+    cam = lambda t, z, tilt=0, rot=0, du=0.0, dv=0.0: {"t": round(t, 3), "u": su + du, "v": sv + dv, "z": z, "tilt": tilt, "rot": rot}
     routes = [p for p in gm["pois"] if p.get("line")]
     near = [p for p in gm["pois"] if not p.get("line")]
     near_photo = [p["name"] for p in near if p.get("photo")][:2]
+    near_icon = [p["name"] for p in near if p["name"] not in near_photo]
+    plates, lot = ctx["plates"], ctx["lot"]
+    scenes, layers, sfx, lines_at = [], [], [], {}
 
-    scenes, layers, sfx, t0 = [], [], [], 0.0
-    # S1 intro: clouds -> city gold -> ward slab -> house pin
-    d1 = 6.8
-    wu, wv = ((wb[0] + wb[2]) / 2 - su, (wb[1] + wb[3]) / 2 - sv) if ward_ring else (0.0, 0.0)  # the dive frames the ward, then slides to the house
-    s1 = dict(base, camera=[cam(0, z_city - 0.4, 0, 0, wu, wv), cam(1.9, z_city + 0.25, 0, 0, wu, wv), cam(4.3, z_ward, 22, -6, wu, wv),
-                            cam(d1, z_ward + 0.45, 30, -10, wu * 0.25, wv * 0.25)],
-              clouds_until=1.7, handheld=0.3,
-              areas=([{"ring": city_ring, "name": city_label, "at": 0.5, "until": 2.5, "lift": 0.025, "name_size": 0.11, "name_rot": -12}] if city_ring else [])
-              + ([{"ring": ward_ring, "name": ward_name, "at": 2.9, "until": 5.6, "lift": 0.12, "keep": True, "name_size": 0.17}] if ward_ring else []))
-    if ppin:
-        s1["photo_pin"] = dict(ppin, at=5.3)
-    else:
-        s1.update({"site_at": 5.3, "site_draw": 0.1, "site_label": cfg.get("title", "Vị trí"), "site_sub": ward_name.title()})
-    scenes.append({"comp": "GeoMap", "at": t0, "dur": d1, "props": s1})
-    sfx += [(t0 + 0.0, "whoosh_air", 0.5), (t0 + 0.5, "sparkle", 0.35), (t0 + 2.6, "whoosh", 0.45), (t0 + 2.95, "boom", 0.4), (t0 + 5.3, "pop", 0.5)]
-    t0 += d1
-    # S2 routes to landmarks with photo cards
+    # ---------------- MAP A: clouds → city → ward → house → routes → fly along the road home (one camera)
+    wb, lb = ctx["wb"], ctx["lb"]
+    wu, wv = ((wb[0] + wb[2]) / 2 - su, (wb[1] + wb[3]) / 2 - sv) if ctx["ward_ring"] else (0.0, 0.0)
+    zc, zw = ctx["z_city"], ctx["z_ward"]
+    lines_at["intro"] = 2.7
+    a1 = nb(max(6.6, 2.7 + dur("intro") + 0.35))
+    keys = [cam(0, zc - 0.4, 0, 0, wu, wv), cam(1.9, zc + 0.25, 0, 0, wu, wv), cam(4.3, zw, 22, -6, wu, wv), cam(a1, zw + 0.45, 30, -10, wu * 0.25, wv * 0.25)]
+    A = dict(base, clouds_until=1.7,
+             areas=([{"ring": ctx["city_ring"], "name": ctx["city_label"], "at": 0.5, "until": 2.5, "lift": 0.025, "name_size": 0.11, "name_rot": -12}] if ctx["city_ring"] else [])
+             + ([{"ring": ctx["ward_ring"], "name": ctx["ward_name"].upper(), "at": 2.9, "until": a1 - 1.0, "lift": 0.12, "keep": True, "name_size": 0.17}] if ctx["ward_ring"] else []))
+    sfx += [(0.0, "whoosh_air", 0.5), (0.5, "sparkle", 0.35), (2.6, "whoosh", 0.45), (2.95, "boom", 0.4), (a1 - 1.3, "pop", 0.5)]
+    ppin_at = a1 - 1.3
+    a_end = a1
     if routes:
-        d2 = 1.4 + 2.0 * len(routes) + 0.8
         mu, mv = (lb[0] + lb[2]) / 2 - su, (lb[1] + lb[3]) / 2 - sv
-        s2 = dict(base, camera=[cam(0, z_ward - 0.6, 30, -10, mu * 0.4, mv * 0.4), cam(d2, z_routes, 26, 4, mu, mv)],
-                  routes=[{"name": p["name"], "at": 0.6 + i * 2.0, "dur": 1.5} for i, p in enumerate(routes)], photo_pin=ppin, volna=True,
-                  color="#FFE08A")
-        scenes.append({"comp": "GeoMap", "at": t0, "dur": d2, "props": s2})
-        sfx += [(t0, "whoosh", 0.4)] + [(t0 + 0.6 + i * 2.0, "data", 0.25) for i in range(len(routes))] + [(t0 + 2.0 + i * 2.0, "pop", 0.5) for i in range(len(routes))]
-        t0 += d2
-    # S3 spec sheet
+        lines_at["routes"] = a1 + 0.3
+        step = max(1.7, (dur("routes") + 0.2) / len(routes))
+        rts = [{"name": p["name"], "at": round(nb(a1 + 0.5 + i * step), 3), "dur": 1.4} for i, p in enumerate(routes)]
+        f0 = nb(max(rts[-1]["at"] + 2.0, a1 + 0.3 + dur("routes") + 0.2))
+        f1 = f0 + 3.2
+        keys += [cam(a1 + 1.1, ctx["z_routes"], 26, 4, mu, mv), cam(f0, ctx["z_routes"] + 0.2, 30, 8, mu, mv)]
+        A.update(routes=rts, volna=True, color="#FFE08A", follow={"name": routes[0]["name"], "from": f0, "to": f1, "z": 15.3, "tilt": 58})
+        sfx += [(a1, "whoosh", 0.4)] + [(r["at"], "data", 0.25) for r in rts] + [(r["at"] + 1.35, "pop", 0.5) for r in rts] + [(f0, "whoosh_air", 0.5), (f1 - 0.4, "boom", 0.3)]
+        a_end = f1 + 0.4
+    A["camera"] = keys
+    if house:
+        A["photo_pin"] = {"src": house, "at": ppin_at, "w": 250, "h": 180, "hide": [[A.get("follow", {}).get("from", 1e9) - 0.1, A.get("follow", {}).get("to", 1e9) - 0.6]]}
+    else:
+        A.update({"site_label": cfg.get("title", "Vị trí"), "site_sub": ctx["ward_name"]})
+    scenes.append({"comp": "GeoMap", "at": 0.0, "dur": round(a_end, 3), "props": A})
+    t0 = a_end
+
+    # ---------------- SPEC sheet (2.5D house photo)
     if cfg.get("specs"):
         rows = [{"icon": r.get("icon") or spec_icon(r["k"]), "k": r["k"], "v": r["v"]} for r in cfg["specs"]]
-        d3 = 1.6 + 0.55 * len(rows) + (2.2 if cfg.get("price") else 0.8)
-        scenes.append({"comp": "SpecSheet", "at": t0, "dur": d3, "props": {"photo": house, "rows": rows, "price": cfg.get("price"),
-                                                                            "title": cfg.get("title"), "kicker": cfg.get("kicker")}})
-        sfx += [(t0, "swoosh", 0.5)] + [(t0 + 0.5 + i * 0.55, "click", 0.5) for i in range(len(rows))]
+        n = len(rows)
+        lines_at["spec"] = t0 + 0.4
+        stp = min(0.95, max(0.5, (dur("spec") * 0.8) / max(1, n + (1 if cfg.get("price") else 0))))
+        d3 = max(1.4 + stp * n + (2.0 if cfg.get("price") else 0.8), 0.4 + dur("spec") + 0.6)
+        photo = house
+        if house and cfg.get("parallax", True):
+            try:
+                import parallax
+                px = parallax.make(house, d3, 540, 1056, 30, out, {"amount": 1.0, "dir": "in"})
+                photo = str(px) if px else house
+            except Exception as e:  # noqa: BLE001
+                print(f"[2.5D] bỏ qua: {e}", file=sys.stderr)
+        scenes.append({"comp": "SpecSheet", "at": round(t0, 3), "dur": round(d3, 3), "props": {"photo": photo, "rows": rows, "price": cfg.get("price"),
+                       "title": cfg.get("title"), "kicker": cfg.get("kicker"), "at": 0.15, "step": stp, "price_at": 0.5 + stp * n + 0.2}})
+        sfx += [(t0, "swoosh", 0.5)] + [(t0 + 0.5 + i * stp, "click", 0.5) for i in range(n)]
         if cfg.get("price"):
-            sfx.append((t0 + 0.55 + len(rows) * 0.55, "kaching", 0.5))
-        t0 += d3
-    # S4 main roads light up + amenity photo cards
-    d4 = 1.0 + glow_step_total(plates) + (2.2 if near_photo else 0.6)
-    fp = [[su, sv]] + [[p["u"], p["v"]] for p in near if p["name"] in near_photo] + [g["label_at"] for g in plates]
+            sfx.append((t0 + 0.7 + stp * n, "kaching", 0.5))
+        t0 = nb(t0 + d3)
+
+    # ---------------- MAP B: roads + amenities → house rises in 3D + sun → drive-time areas → price (one camera)
+    b0 = t0
+    gst = 1.0 + 0.5 * max(0, len(plates) - 1)
+    fp = [[su, sv]] + [[p["u"], p["v"]] for p in near] + [g["label_at"] for g in plates]
     fb = bbox(fp)
     z4 = min(16.6, z_fit(fb[2] - fb[0], fb[3] - fb[1], 0.72, 0.42))
     fu, fv = (fb[0] + fb[2]) / 2 - su, (fb[1] + fb[3]) / 2 - sv
-    s4 = dict(base, camera=[cam(0, z4 + 0.35, 50, -24, fu, fv), cam(d4, z4, 44, -8, fu, fv)], glow_roads=plates, glow_roads_at=0.4, glow_step=0.5,
-              photo_pin=ppin, pins_at=0.9 + glow_step_total(plates), pins_only=near_photo, pin_photo=True)
-    scenes.append({"comp": "GeoMap", "at": t0, "dur": d4, "props": s4})
-    sfx += [(t0, "whoosh", 0.4)] + [(t0 + 0.4 + i * 0.5, "data", 0.22) for i in range(len(plates))] + [(t0 + 0.9 + glow_step_total(plates) + i * 0.2, "pop", 0.45) for i in range(len(near_photo))]
-    t0 += d4
-    # S5 scan ring + amenity pins + light lines
-    d5 = 5.6
-    rk = cfg.get("radius_km", 1)
-    s5 = dict(base, camera=[cam(0, z_radius + 0.5, 38, -8), cam(d5, z_radius, 42, 6)], radar_at=0.3, radar_r=R,
-              radar_label=f"BÁN KÍNH {str(rk).replace('.', ',')} KM", photo_pin=ppin, pins_at=1.4, pin_photo=False, spokes_at=1.2,
-              glow_roads=plates, glow_roads_at=-5, glow_labels=False, pins_only=[p["name"] for p in near], pin_scale=0.78)
-    scenes.append({"comp": "GeoMap", "at": t0, "dur": d5, "props": s5})
-    sfx += [(t0 + 0.3, "scan", 0.45)] + [(t0 + 1.4 + i * 0.2, "pop", 0.4) for i in range(len(near))]
-    t0 += d5
-    # S6 rivers glow + price compare
-    d6 = 5.8
-    s6 = dict(base, camera=[cam(0, z_radius - 0.1, 42, 6), cam(d6, z_radius - 0.55, 36, 14)], river_at=0.2, photo_pin=ppin,
-              glow_roads=plates, glow_roads_at=-5, glow_labels=False, pins_at=-5, pins_only=[p["name"] for p in near], pin_photo=False, pin_scale=0.72)
-    scenes.append({"comp": "GeoMap", "at": t0, "dur": d6, "props": s6})
-    sfx += [(t0 + 0.2, "shimmer", 0.35)]
+    lines_at["roads"] = b0 + 0.3
+    d_b1 = max(1.0 + gst + 2.6, 0.3 + dur("roads") + 0.6)
+    b1 = nb(b0 + d_b1) - b0  # local times inside MAP B from here
+    B = dict(base, glow_roads=plates, glow_roads_at=0.4, glow_step=0.5, glow_labels_until=b1 - 0.2,
+             pin_groups=[{"names": near_photo, "at": 0.9 + gst, "until": b1 - 0.2, "photo": True},
+                         {"names": near_icon, "at": 1.3 + gst, "until": b1 - 0.2, "photo": False}],
+             spokes_at=1.2 + gst, spokes_names=[p["name"] for p in near], spokes_until=b1 - 0.2)
+    keysB = [cam(0, z4 + 0.35, 50, -24, fu, fv), cam(b1 - 0.3, z4, 44, -8, fu, fv)]
+    sfx += [(b0, "whoosh", 0.4)] + [(b0 + 0.4 + i * 0.5, "data", 0.22) for i in range(len(plates))] + [(b0 + 0.9 + gst + i * 0.18, "pop", 0.45) for i in range(len(near))]
+    tcur = b1
+    if lot:
+        lines_at["sun"] = b0 + tcur + 0.6
+        d_b2 = max(5.4, 0.6 + dur("sun") + 1.4)
+        R = 75 / mpu  # compass radius 75 m
+        B.update(site_at=tcur + 0.9, site_draw=0.8, fill="rgba(255,201,60,0.25)",
+                 houses=[{"ring": lot["ring"], "floors": ctx["floors"], "fh": 3.6, "at": tcur + 1.5, "inset": 0.06}],
+                 osm3d_at=tcur + 0.7, osm3d_color="#E9EDF3",
+                 sun={"at": tcur + 1.9, "r": R, "facing": lot["facing_deg"], "label": f"HƯỚNG {lot['facing'].upper()}",
+                      "sub": SUN_SUB.get(lot["facing"], "")}, glow_roads_until=tcur + 0.2)
+        keysB += [cam(tcur + 1.3, 19.3, 58, 12), cam(tcur + d_b2, 19.45, 60, 30)]
+        b1_local = tcur
+        sfx += [(b0 + tcur, "whoosh_air", 0.5), (b0 + tcur + 0.9, "sparkle", 0.3), (b0 + tcur + 1.5, "riser", 0.35), (b0 + tcur + 2.0, "shimmer", 0.3)]
+        tcur = nb(b0 + tcur + d_b2) - b0
+        B["sun"]["until"] = tcur - 0.1  # the compass stays until the camera pulls out
+        keysB.append(cam(tcur, 19.5, 60, 34))
+    iso = gm.get("iso") or []
+    if iso:
+        lines_at["reach"] = b0 + tcur + 0.4
+        d_b3 = max(4.6, 0.4 + dur("reach") + 0.8)
+        ib = bbox([q for band in iso for poly in band["polys"] for q in poly])
+        zi = z_fit(ib[2] - ib[0], ib[3] - ib[1], 0.9, 0.5)
+        iu, iv = (ib[0] + ib[2]) / 2 - su, (ib[1] + ib[3]) / 2 - sv
+        B.update(iso=iso, iso_at=tcur + 0.9, river_at=tcur + 0.5)
+        keysB += [cam(tcur + 1.2, zi, 34, 20, iu, iv)]
+        sfx += [(b0 + tcur, "whoosh", 0.45)] + [(b0 + tcur + 0.9 + j * 0.45, "pop", 0.35) for j in range(len(iso))]
+        tcur = nb(b0 + tcur + d_b3) - b0
+        zf, fu2, fv2 = zi, iu, iv
+    else:
+        B.update(river_at=tcur + 0.4)
+        zf, fu2, fv2 = z4 - 0.6, fu, fv
+        keysB += [cam(tcur + 1.0, zf, 38, 14, fu2, fv2)]
+    lines_at["price"] = b0 + tcur + 0.5
+    d_b4 = max(5.2, 0.5 + dur("price") + 1.6)
+    keysB += [cam(tcur + d_b4, zf - 0.25, 36, 28, fu2, fv2)]
     if cfg.get("compare"):
-        layers.append({"comp": "PriceCompare", "at": t0 + 1.4, "dur": d6 - 1.4, "props": {"old": cfg["compare"]["old"], "new": cfg["compare"]["new"], "at": 0.2, "y": 0.8}})
-        sfx += [(t0 + 1.6, "pop", 0.5), (t0 + 2.2, "slash", 0.5), (t0 + 2.8, "kaching", 0.55)]
-    t0 += d6
-    flashes = [s["at"] for s in scenes[1:] if s["comp"] == "SpecSheet" or scenes.index(s) == len(scenes) - 1]
+        layers.append({"comp": "PriceCompare", "at": round(b0 + tcur + 0.2, 3), "dur": round(d_b4 - 0.2, 3),
+                       "props": {"old": cfg["compare"]["old"], "new": cfg["compare"]["new"], "at": 0.2, "y": 0.84}})
+        sfx += [(b0 + tcur + 0.4, "pop", 0.5), (b0 + tcur + 1.0, "slash", 0.5), (b0 + tcur + 1.6, "kaching", 0.55)]
+    tcur += d_b4
+    B["camera"] = keysB
+    if house:
+        B["photo_pin"] = {"src": house, "at": 0.2, "w": 250, "h": 180, "hide": [[b1 - 0.1, B["sun"]["until"] + 0.3]] if lot else []}
+    scenes.append({"comp": "GeoMap", "at": round(b0, 3), "dur": round(tcur, 3), "props": B})
+    total = round(b0 + tcur, 2)
+
+    caps = []
+    for k, t in lines_at.items():
+        if k in vo and vo[k].get("dur"):
+            cs = chunks_for(vo[k]["text"], t, vo[k]["dur"])
+            if k == "spec":  # under the price plaque on the spec sheet
+                for c in cs:
+                    c["y"] = 0.9
+            caps += cs
+            vo[k]["at"] = round(t, 3)
+    if caps and cfg.get("captions", True):
+        layers.append({"comp": "ReelCaption", "at": 0.0, "dur": total, "props": {"chunks": caps, "y": 0.68}})
+    flashes = [s["at"] for s in scenes[1:]]
     props = {"scenes": scenes, "layers": layers, "flashes": flashes}
     if cfg.get("badge"):
         props["badge"] = cfg["badge"]
     (out / "reel_props.json").write_text(json.dumps(props, ensure_ascii=False, indent=1), encoding="utf-8")
-    (out / "sfx.json").write_text(json.dumps(sfx, ensure_ascii=False), encoding="utf-8")
-    (out / "credits.txt").write_text("Ảnh vệ tinh: Esri, Maxar, Earthstar Geographics. Bản đồ, tiện ích: © OpenStreetMap. Đường đi: OSRM (ước tính).\n"
-                                    + "\n".join(credits) + "\n", encoding="utf-8")
-    print(f"[kịch bản] {len(scenes)} cảnh, {t0:.1f} s -> {out / 'reel_props.json'}")
-    return {"props": props, "duration": round(t0, 2), "sfx": sfx}
-
-
-def glow_step_total(plates: list) -> float:
-    return 1.0 + 0.5 * max(0, len(plates) - 1)
+    (out / "credits.txt").write_text("Ảnh vệ tinh: Esri, Maxar, Earthstar Geographics. Bản đồ, tiện ích: © OpenStreetMap. Đường đi, vùng phút: OSRM (ước tính).\n"
+                                    + "\n".join(ctx["credits"]) + "\n", encoding="utf-8")
+    print(f"[kịch bản] {len(scenes)} cảnh liền, {total:.1f} s -> {out / 'reel_props.json'}")
+    return {"props": props, "duration": total, "sfx": sfx, "vo": vo}
 
 
 # ------------------------------------------------------------------ audio
@@ -480,6 +791,7 @@ SFX_FILES = {  # name -> candidates in assets/sfx (first that exists)
     "data": ["mine/data_2_kave_msri_data_sfx_367521.mp3", "viral_data_1.wav"], "click": ["viral_click_2.wav", "click.wav"],
     "kaching": ["mine/kaching_1_dragon_studio_cash_register_kach.mp3", "cash.wav"], "scan": ["viral_charge_2.wav", "riser.wav"],
     "shimmer": ["mine/sparkle_2_shidenbeatsmusic_sound_effect_tw.mp3", "sparkle.wav"], "slash": ["viral_cutout_1.wav", "swipe.wav"],
+    "riser": ["mine/riser_1_u_1pruylktlg_riser_7_130957.mp3", "riser.wav"],
 }
 
 
@@ -498,32 +810,56 @@ def music_for(cfg: dict, out: Path, dur: float) -> Path:
         return (root / m).resolve()
     if isinstance(m, dict) and m.get("suno"):
         import footage
-        key = footage.kie_key(cfg.get("env"))
-        return footage.suno(m["suno"], dur + 3, out / "music_suno.mp3", key, "Location")
+        key = footage.kie_key(str((root / cfg["env"]).resolve()) if cfg.get("env") else None)
+        return footage.suno(m["suno"], dur + 4, out / "music_suno.mp3", key, "Location")
     bed = out / "music_bed.wav"
     if not bed.exists():
-        subprocess.run([sys.executable, str(HERE / "make_music.py"), "-o", str(bed), "--duration", f"{dur + 2:.0f}", "--mood", "upbeat", "--bpm", "112"], check=True)
+        subprocess.run([sys.executable, str(HERE / "make_music.py"), "-o", str(bed), "--duration", f"{dur + 4:.0f}", "--mood", "upbeat", "--bpm", "112"], check=True)
     return bed
 
 
-def mix(video: Path, music: Path, sfx: list, dur: float, out_mp4: Path):
-    ins, flt, labels = ["-i", str(video), "-stream_loop", "-1", "-i", str(music)], [], []
-    flt.append(f"[1:a]atrim=0:{dur:.2f},afade=t=in:d=0.6,afade=t=out:st={dur - 1.8:.2f}:d=1.8,volume=0.55[m]")
-    n = 2
+def beat_grid(music: Path, out: Path) -> list[float]:
+    bj = out / "beats.json"
+    if not bj.exists():
+        subprocess.run([sys.executable, str(HERE / "beats.py"), str(music), "-o", str(bj)], capture_output=True)
+    try:
+        return json.loads(bj.read_text(encoding="utf-8")).get("beats", [])
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def mix(video: Path, music: Path, vo: dict, sfx: list, dur: float, out_mp4: Path):
+    ins = ["-i", str(video), "-stream_loop", "-1", "-i", str(music)]
+    flt = [f"[1:a]aresample=44100,atrim=0:{dur:.2f},afade=t=in:d=0.6,afade=t=out:st={dur - 2.0:.2f}:d=2.0,volume=0.6[m]"]
+    n, vlab, slab = 2, [], []
+    for k, v in vo.items():
+        if not v.get("wav") or v.get("at") is None:
+            continue
+        ins += ["-i", str(v["wav"])]
+        ms = int(v["at"] * 1000)
+        flt.append(f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.6,adelay={ms}|{ms}[v{n}]")
+        vlab.append(f"[v{n}]")
+        n += 1
     for t, name, vol in sfx:
         p = sfx_path(name)
         if not p or t < 0 or t > dur:
             continue
         ins += ["-i", str(p)]
         ms = int(t * 1000)
-        flt.append(f"[{n}:a]aresample=44100,volume={vol},adelay={ms}|{ms}[s{n}]")
-        labels.append(f"[s{n}]")
+        flt.append(f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,volume={vol * (0.75 if vlab else 1)},adelay={ms}|{ms}[s{n}]")
+        slab.append(f"[s{n}]")
         n += 1
-    flt.append(f"[m]{''.join(labels)}amix=inputs={1 + len(labels)}:normalize=0:duration=first,alimiter=limit=0.95[a]")
+    if vlab:
+        flt.append(f"{''.join(vlab)}amix=inputs={len(vlab)}:normalize=0:duration=longest,apad=whole_dur={dur:.2f}[vo]")
+        flt.append("[vo]asplit[vo1][vo2]")
+        flt.append("[m][vo2]sidechaincompress=threshold=0.04:ratio=7:attack=25:release=450[md]")
+        flt.append(f"[md][vo1]{''.join(slab)}amix=inputs={2 + len(slab)}:normalize=0:duration=first,alimiter=limit=0.95[a]")
+    else:
+        flt.append(f"[m]{''.join(slab)}amix=inputs={1 + len(slab)}:normalize=0:duration=first,alimiter=limit=0.95[a]")
     cmd = ["ffmpeg", "-y", "-v", "error", *ins, "-filter_complex", ";".join(flt), "-map", "0:v", "-map", "[a]", "-c:v", "copy",
            "-c:a", "aac", "-b:a", "192k", "-t", f"{dur:.2f}", "-movflags", "+faststart", str(out_mp4)]
     subprocess.run(cmd, check=True)
-    print(f"[âm thanh] {len(labels)} tiếng hiệu ứng + nhạc -> {out_mp4}")
+    print(f"[âm thanh] giọng {len(vlab)} câu + {len(slab)} tiếng hiệu ứng + nhạc (nén theo giọng) -> {out_mp4}")
 
 
 def main():
@@ -542,7 +878,42 @@ def main():
     if not cfg.get("address") and not cfg.get("at"):
         ap.error("cần --address hoặc listing.json có address / at")
     out = Path(a.out).resolve()
-    res = build(cfg, out)
+    ctx = gather(cfg, out)
+    lines = voice_lines(ctx)
+    vcfg = cfg.get("voice", {"engine": "edge"})
+    vo = {}
+    if vcfg is not False:
+        (out / "vo").mkdir(exist_ok=True)
+        for k, text in lines.items():
+            spoken = speak(text)
+            wav = out / "vo" / f"{k}_{hashlib.md5((spoken + json.dumps(vcfg, sort_keys=True)).encode()).hexdigest()[:8]}.wav"
+            try:
+                d = tts_line(spoken, wav, vcfg, ctx["root"])
+                for _ in range(3):  # an engine sometimes returns an empty clip: read it again
+                    if d >= 0.25 * len(spoken.split()) * 0.3 + 0.4:
+                        break
+                    print(f"[giọng] {k}: file rỗng ({d:.2f}s), đọc lại", file=sys.stderr)
+                    wav.unlink(missing_ok=True)
+                    d = tts_line(spoken, wav, vcfg, ctx["root"])
+                else:
+                    raise RuntimeError(f"giọng {k} rỗng sau 3 lần")
+            except Exception as e:  # noqa: BLE001  (Vbee out of package / down: the free Edge voice keeps the video going)
+                if vcfg.get("engine") == "edge":
+                    raise
+                nxt = {"engine": "gemini", "kie_env": str((ctx["root"] / cfg["env"]).resolve())} if vcfg.get("engine") == "vbee" and cfg.get("env") else {"engine": "edge"}
+                print(f"[giọng] {vcfg.get('engine')} lỗi ({e}) -> dùng {nxt['engine']}", file=sys.stderr)
+                vcfg = nxt
+                wav = out / "vo" / f"{k}_{hashlib.md5((spoken + json.dumps(vcfg, sort_keys=True)).encode()).hexdigest()[:8]}.wav"
+                d = tts_line(spoken, wav, vcfg, ctx["root"])
+            vo[k] = {"text": text, "spoken": spoken, "wav": str(wav), "dur": d}
+            print(f"[giọng] {k} {d:.1f}s: {text}")
+    (out / "loi_thoai.txt").write_text("\n".join(f"{k}: {t}" for k, t in lines.items()), encoding="utf-8")
+    rough = layout(ctx, vo)  # timing without beats, to size the music
+    music = music_for(cfg, out, rough["duration"])
+    beats = beat_grid(music, out)
+    res = layout(ctx, vo, beats) if beats else rough
+    if beats:
+        print(f"[nhịp] {len(beats)} phách, các mốc cảnh rơi đúng phách")
     if a.plan_only:
         return
     import render_motion as rm
@@ -555,7 +926,7 @@ def main():
     print(f"[render] LocationReel {res['duration']} s ... (vài phút)")
     rm.render("LocationReel", res["props"], res["duration"], root=str(out), out=str(silent), codec="h264")
     final = out / "location_reel.mp4"
-    mix(silent, music_for(cfg, out, res["duration"]), res["sfx"], res["duration"], final)
+    mix(silent, music, res["vo"], res["sfx"], res["duration"], final)
     print(f"[xong] {final}")
 
 

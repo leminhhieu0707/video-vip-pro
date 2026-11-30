@@ -498,6 +498,16 @@ New GeoMap props: `clouds_until`, `areas` [{ring (u,v), name, at, until, lift 0.
 unique key). New comps: `SpecSheet` {photo, rows [{icon, k, v}], price, title, kicker, at, step}, `PriceCompare` {old, new, at, y},
 `LocationReel` {scenes [{comp, at, dur, props}], layers, flashes, badge} (render_motion `codec="h264"` writes the MP4 directly).
 
+**v2 (same day, "làm full 2 gói"):** voice-over written from the data and read by TTS (`voice`: vbee → gemini on KIE →
+edge, each falls back to the next), `ReelCaption` captions on the voice (digits gold), Suno music with the beat starts snapped
+to its beats and ducked under the voice, three continuous shots instead of six cuts (MAP A ends with `follow` along the
+airport road home; MAP B goes roads → 3D plot → drive areas → price), the house rises on a lot built against the nearest
+OSM road (`facing` guessed from it — ask the user and pass `facing` when it matters), OSM buildings rise around it
+(`osm3d_at`), `sun` compass {at, until, r, facing, label, sub}, `iso` bands with `iso_labels` on alternating sides, the
+house photo in 2.5D on the spec sheet (SpecSheet takes an mp4), `pin_groups` [{names, at, until, photo}],
+`glow_roads_until`, `glow_labels_until`, `spokes_names` / `spokes_until`, `river_until`, `photo_pin.hide` [[from, to]].
+A 15-minute area in a big city spans ~25 km: the camera pulls out to ~z 12 for it.
+
 Make it ours, not the reel's: real km / minutes on every card, real photos of the places, the ward from OSM (label it
 "ranh phường theo OpenStreetMap" if the viewer could take it as a legal boundary), credits kept. Never fake a price: the
 `compare` numbers come from the user. Rendering note: the coarse satellite levels are skipped once a finer one is in
