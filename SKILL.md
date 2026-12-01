@@ -21,7 +21,7 @@ Scripts live in `scripts/` next to this file. Run them as `python -X utf8 <skill
 | real-estate footage (flycam, GES renders): plot / labels glued to the ground, sky, text behind buildings, day → night, masking transition | `references/style.md` → "ESTATE pro pack" (`scripts/footage.py`, `scripts/ges.py`) |
 | a walkthrough clip (phone tour of a house / apartment) + voice-over, cut like the top listing editors | `references/recipes.md` → "B2. Walkthrough tour", copy `templates/build_tour.py` |
 | a plot / land lot / project site as the hero shot (B&W world, slab lift, info sheet) | `references/style.md` → "PlotSpotlight" |
-| only an address / a Google Maps pin ("nhập vị trí là ra video"): a no-footage location reel for a listing (~35 s, music, SFX) | `references/style.md` → "LOCATION REEL", run `scripts/estate_auto.py` |
+| only an address / a Google Maps pin ("nhập vị trí là ra video"): a no-footage location reel for a listing (~35 s, music, SFX); land plots / đất nền: `"type": "land"` (hologram lot, listing tag, radar that finds the amenities) | `references/style.md` → "LOCATION REEL" (+ v5 LAND), run `scripts/estate_auto.py` |
 | a talking head that explains things (lists, steps, before/after, "people search for…") | `references/style.md` → "NARRATE pack" (`ExplainCanvas`, the speaker stays in a live bubble) |
 
 ## One-call workflow (do all of it without asking, unless a choice really changes the result)

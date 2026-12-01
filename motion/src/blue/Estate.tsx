@@ -232,6 +232,31 @@ const IconPin: React.FC<{name: string; kicker?: string; icon?: string; p?: numbe
     <div style={{marginTop: -60, height: 44, display: 'flex', alignItems: 'center'}}><Icon24 name={icon} size={26} /></div>
     <div style={{marginTop: 12, width: 24, height: 8, borderRadius: 99, background: 'rgba(80,230,255,0.55)', boxShadow: '0 0 12px #5FE6FF'}} />
   </div>;
+/** SiteTag — the listing tag of a land reel (đất nền): a hexagon badge with an icon + a gradient card "kicker / LÔ ĐẤT 12 × 20m"
+ *  on a thin stem over a pulsing ground dot. It rides the plot through every zoom at screen size, so the viewer never loses the lot.
+ *  Learnt from the Đình Văn Media land reel (01/12/2026); ours adds a light that passes over the card and follows the theme colours. */
+const SiteTag: React.FC<{title: string; kicker?: string; icon?: string; p?: number; t?: number; leader?: number}> = ({title, kicker, icon = 'doc', p = 1, t = 0, leader = 150}) => {
+  const sh = ((t * 0.45) % 2.2) - 0.6;
+  return <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, p * 1.6), transform: `translateY(${(1 - p) * 26}px) scale(${0.85 + 0.15 * p})`, transformOrigin: '50% 100%'}}>
+    <div style={{display: 'flex', alignItems: 'center', filter: 'drop-shadow(0 10px 18px rgba(0,0,0,0.55))'}}>
+      <div style={{position: 'relative', width: 112, height: 124, zIndex: 2, flex: 'none'}}>
+        <svg width={112} height={124} viewBox="0 0 112 124" style={{position: 'absolute', inset: 0}}>
+          <defs><linearGradient id="stHex" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={RT.rib[0]} /><stop offset="1" stopColor={RT.rib[1]} /></linearGradient></defs>
+          <polygon points="56,4 106,33 106,91 56,120 6,91 6,33" fill="url(#stHex)" stroke={RT.ribEdge} strokeWidth={4} strokeLinejoin="round" />
+        </svg>
+        <div style={{position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center'}}><Icon24 name={icon} size={50} /></div>
+      </div>
+      <div style={{marginLeft: -20, padding: kicker ? '8px 30px 10px 36px' : '16px 30px 16px 36px', borderRadius: '0 14px 14px 0', position: 'relative', overflow: 'hidden', whiteSpace: 'nowrap',
+        background: `linear-gradient(180deg, ${RT.pin[0]} 0%, ${RT.pin[1]} 100%)`, border: `2px solid ${RT.pinEdge}`, borderLeft: 'none'}}>
+        {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 26, color: 'rgba(255,255,255,0.93)'}}>{kicker}</div> : null}
+        <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 42, color: '#fff', letterSpacing: '0.01em', textTransform: 'uppercase'}}>{title}</div>
+        <div style={{position: 'absolute', inset: 0, background: `linear-gradient(105deg, transparent ${sh * 100 - 10}%, rgba(255,255,255,0.35) ${sh * 100}%, transparent ${sh * 100 + 10}%)`}} />
+      </div>
+    </div>
+    <div style={{width: 3, height: leader * Math.min(1, p * 1.3), background: `linear-gradient(${RT.pinEdge}, rgba(255,255,255,0.15))`}} />
+    <div style={{width: 20, height: 20, borderRadius: 99, background: RT.dot, boxShadow: `0 0 0 ${6 + 5 * Math.abs(Math.sin(t * 3))}px ${RT.frameGlow}, 0 0 22px ${RT.dotGlow}`}} />
+  </div>;
+};
 const LUX = {cap: {fontFamily: SANS, fontWeight: 600, letterSpacing: '0.26em', textTransform: 'uppercase' as const},
   num: {fontFamily: SERIF, fontStyle: 'italic' as const, fontWeight: 500}, shadow: '0 2px 14px rgba(0,0,0,0.75), 0 0 2px rgba(0,0,0,0.6)'};
 
@@ -243,6 +268,10 @@ const LUX = {cap: {fontFamily: SANS, fontWeight: 600, letterSpacing: '0.26em', t
  * Plot cues: lots (geo.py "lots") + lots_at (the subdivision pops, coloured by status, with a legend), site_edges (true: the
  * length of every edge + the area in the middle once the boundary is drawn), lift_at / lift_m (4: the plot rises out of the
  * map as a 3D block), roads (geo.py "roads") + roads_at (a measuring arrow across the road with its width).
+ * Land-reel cues (đất nền, 01/12/2026): site_tag {title, kicker, icon, at, until, hide: [[a, b]]} = the hexagon listing tag riding the
+ * plot; lot_holo {ring (4 pts: front edge first), w, d, beats: [[at, until]…], road: {pts, name, label_at, ang, width_m}, rot_ref,
+ * height_m, layers, color, dim_color, road_color} = the plot as a hologram with NGANG / DÀI arrows, area count-up, painted frontage
+ * road; radar_pins [names] = amenities that pop when the radar beam passes them; radar_top = the radar title pinned at the top.
  */
 const LOT_ST: Record<string, [string, string]> = {available: ['#22C55E', 'Còn trống'], sold: ['#EF4444', 'Đã bán'], reserved: ['#F59E0B', 'Đang giữ chỗ']};
 export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = {}, pois = [], rings = [], scale = 1.5, credit = '', mpu = 38000000,
@@ -252,7 +281,7 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
   plans = [], plans_at, plans_opacity = 0.72, iso = [], iso_at, osm3d_at, osm3d_color = '#E8ECF2', basemap_opacity = 0.7, tone = 'ivory', pin_style = 'glass', pin_scale = 0.78, pin_focus = true, clean = false, clean_dim = 0.6, site_label_until, pins_until, osm3d_min = 0,
   clouds_until, areas = [], photo_pin, glow_roads = [], glow_roads_at, glow_step = 0.45, glow_labels = true, glow_roads_until, river_at, radar_at, radar_r, radar_label,
   spokes_at, pins_only, pin_photo = true,
-  pin_groups = [], spokes_names, spokes_until, glow_labels_until, sun, iso_labels = true, river_until, radar_until, focus}) => {
+  pin_groups = [], spokes_names, spokes_until, glow_labels_until, sun, iso_labels = true, river_until, radar_until, focus, site_tag, lot_holo, radar_pins, radar_top}) => {
   const {frame, fps, t, W, H} = useT();
   const cam = camAt(camera.length ? camera : [{t: 0, u: site.u ?? 0.5, v: site.v ?? 0.5, z: 14}], t);
   if (follow && t >= follow.from) { // camera rides along a route (bay dọc đường vào lô), road ahead pointing up the screen
@@ -611,6 +640,74 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         return prism(rp.length > 2 && rp[0][0] === rp[rp.length - 1][0] && rp[0][1] === rp[rp.length - 1][1] ? rp.slice(0, -1) : rp, 0, Math.max(1, hpx),
           `linear-gradient(0deg, ${osm3d_color}, ${osm3d_color}CC)`, <div style={{position: 'absolute', inset: 0, background: '#FFFFFF'}} />, `ob${i}`);
       }) : null}
+      {lot_holo && lot_holo.ring ? (() => { // LOT HOLOGRAM (đất nền): outline draws, ghost layers rise like a hologram, a scan line crosses it,
+        // NGANG / DÀI measuring arrows with pills lying on the ground, the area counts up, the frontage road is painted with its name along it
+        const LH = lot_holo, bts: number[][] = LH.beats || [[LH.at ?? 0, LH.until ?? 1e9]];
+        const bt = bts.find((b) => t >= b[0] - 0.05 && t <= b[1] + 0.5);
+        if (!bt) return null;
+        const [a0, a1] = bt, fo = 1 - lerp(t, a1, a1 + 0.45);
+        const hc = LH.color || '#5FE6FF', dc = LH.dim_color || '#FFE9C2', rc = LH.road_color || '#FFD23F', m2px = k / mpu;
+        const rp: number[][] = LH.ring.map((q: number[]) => [X(q[0]), Y(q[1])]);
+        const cp = centroid(rp), L = pathLen([...rp, rp[0]]), pts = rp.map((q) => q.join(',')).join(' ');
+        const draw = lerp(t, a0 + 0.1, a0 + 0.8, 0, 1, (x) => smooth(x)), rise = lerp(t, a0 + 0.6, a0 + 1.4, 0, 1, (x) => smooth(x));
+        const Hh = (LH.height_m ?? 3.2) * m2px * rise * (1 + 0.06 * Math.sin(t * 2.4)), nL = LH.layers ?? 5;
+        const ref = LH.rot_ref ?? cam.rot;
+        const readable = (deg: number) => { const sc = ((deg + ref) % 360 + 540) % 360 - 180; return sc > 90 || sc <= -90 ? deg + 180 : deg; };
+        const fs = Math.max(30, Math.min(64, 1.9 * m2px));
+        const pill = (x: number, y: number, ang: number, txt: string, col: string, op: number, key: string, big = 1) => {
+          const w = fs * big * (0.62 * txt.length + 1.4), h = fs * big * 1.55;
+          return <g key={key} transform={`translate(${x},${y}) rotate(${readable(ang)})`} opacity={op}>
+            <rect x={-w / 2} y={-h / 2} width={w} height={h} rx={h / 2} fill="rgba(10,12,18,0.86)" stroke={col} strokeWidth={Math.max(2, fs * 0.08)} />
+            <text x={0} y={fs * big * 0.06} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={800} fontSize={fs * big} fill="#fff">{txt}</text>
+          </g>;
+        };
+        const dim = (a: number[], b: number[], txt: string, col: string, delay: number, key: string) => { // double arrow 2.6 m outside the edge
+          const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, ox = mx - cp[0], oy = my - cp[1], ol = Math.hypot(ox, oy) || 1;
+          const off = 2.6 * m2px, nx = (ox / ol) * off, ny = (oy / ol) * off;
+          const dp = lerp(t, a0 + delay, a0 + delay + 0.6, 0, 1, (x) => smooth(x)), lp = lerp(t, a0 + delay + 0.4, a0 + delay + 0.8);
+          const A = [a[0] + nx, a[1] + ny], B = [b[0] + nx, b[1] + ny], M = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+          const ex = (B[0] - A[0]) / 2 * dp, ey = (B[1] - A[1]) / 2 * dp, el = Math.hypot(ex, ey) || 1, ux = ex / el, uy = ey / el, ah = fs * 0.55;
+          const head = (P: number[], sx: number, sy: number) => `${P[0]},${P[1]} ${P[0] - sx * ah * 1.4 - sy * ah * 0.7},${P[1] - sy * ah * 1.4 + sx * ah * 0.7} ${P[0] - sx * ah * 1.4 + sy * ah * 0.7},${P[1] - sy * ah * 1.4 - sx * ah * 0.7}`;
+          const P1 = [M[0] + ex, M[1] + ey], P0 = [M[0] - ex, M[1] - ey];
+          const ang = Math.atan2(B[1] - A[1], B[0] - A[0]) * 180 / Math.PI;
+          return <g key={key} opacity={fo}>
+            <line x1={a[0]} y1={a[1]} x2={A[0] + nx * 0.35} y2={A[1] + ny * 0.35} stroke="#fff" strokeOpacity={0.7 * dp} strokeWidth={Math.max(1.5, fs * 0.06)} />
+            <line x1={b[0]} y1={b[1]} x2={B[0] + nx * 0.35} y2={B[1] + ny * 0.35} stroke="#fff" strokeOpacity={0.7 * dp} strokeWidth={Math.max(1.5, fs * 0.06)} />
+            {dp > 0 ? <><line x1={P0[0]} y1={P0[1]} x2={P1[0]} y2={P1[1]} stroke={col} strokeWidth={Math.max(3, fs * 0.16)} strokeLinecap="round" filter="url(#glow)" />
+              <polygon points={head(P1, ux, uy)} fill={col} /><polygon points={head(P0, -ux, -uy)} fill={col} /></> : null}
+            {pill(M[0] + nx * 0.95, M[1] + ny * 0.95, ang, txt, col, lp, `${key}p`)}
+          </g>;
+        };
+        const road = LH.road && LH.road.pts ? LH.road.pts.map((q: number[]) => [X(q[0]), Y(q[1])]) : null;
+        const rdp = lerp(t, a0 + 0.2, a0 + 1.0, 0, 1, (x) => smooth(x)), rL = road ? pathLen(road) : 0;
+        const sc = lerp(t, a0 + 0.9, a0 + 2.0), scan = [[rp[0][0] + (rp[3][0] - rp[0][0]) * sc, rp[0][1] + (rp[3][1] - rp[0][1]) * sc], [rp[1][0] + (rp[2][0] - rp[1][0]) * sc, rp[1][1] + (rp[2][1] - rp[1][1]) * sc]];
+        const area = (LH.w || 0) * (LH.d || 0), cnt = lerp(t, a0 + 1.0, a0 + 1.9, 0, 1, (x) => smooth(x));
+        return <React.Fragment key="lotholo">
+          <svg width={PW} height={PH} style={{position: 'absolute', inset: 0, overflow: 'visible', transform: 'translateZ(0.5px)'}}>
+            {road ? <g opacity={fo}>
+              <polyline points={road.map((q: number[]) => q.join(',')).join(' ')} fill="none" stroke={rc} strokeOpacity={0.22} strokeWidth={(LH.road.width_m ?? 3.5) * m2px * 1.8} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${rL * rdp} ${rL}`} filter="url(#glow)" />
+              <polyline points={road.map((q: number[]) => q.join(',')).join(' ')} fill="none" stroke={rc} strokeWidth={(LH.road.width_m ?? 3.5) * m2px} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${rL * rdp} ${rL}`} />
+              {LH.road.name && LH.road.label_at ? pill(X(LH.road.label_at[0]), Y(LH.road.label_at[1]), LH.road.ang ?? 0, String(LH.road.name).toUpperCase(), rc, lerp(t, a0 + 0.9, a0 + 1.3), 'lhroad', 0.95) : null}
+            </g> : null}
+            <polygon points={pts} fill={hc} fillOpacity={0.14 * draw * fo} />
+            <polygon points={pts} fill="none" stroke={hc} strokeWidth={Math.max(3, fs * 0.2)} strokeLinejoin="round" strokeDasharray={`${L * draw} ${L}`} filter="url(#glow)" opacity={fo} />
+            {sc > 0 && sc < 1 ? <line x1={scan[0][0]} y1={scan[0][1]} x2={scan[1][0]} y2={scan[1][1]} stroke="#FFFFFF" strokeWidth={Math.max(3, fs * 0.14)} opacity={Math.sin(Math.PI * sc) * fo} filter="url(#glow)" /> : null}
+            {rp.map((q, i) => <circle key={`lc${i}`} cx={q[0]} cy={q[1]} r={Math.max(4, fs * 0.22) * (1 + 0.15 * Math.sin(t * 4 + i))} fill={dc} opacity={draw * fo} />)}
+            {LH.w ? dim(rp[2], rp[3], `NGANG ${fmt(LH.w)}m`, hc, 0.9, 'lhw') : null /* on the back edge, parallel to the frontage: the pill never sits on the road */}
+            {LH.d ? dim(rp[1], rp[2], `DÀI ${fmt(LH.d)}m`, dc, 1.2, 'lhd') : null}
+            {area ? <g transform={`translate(${cp[0]},${cp[1]}) rotate(${-ref})`} opacity={lerp(t, a0 + 0.9, a0 + 1.3) * fo}>
+              <rect x={-fs * 3.4} y={-fs * 1.25} width={fs * 6.8} height={fs * 2.5} rx={fs * 0.45} fill="rgba(10,12,18,0.82)" stroke="rgba(255,255,255,0.25)" strokeWidth={2} />
+              <text x={0} y={-fs * 0.5} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={700} fontSize={fs * 0.5} fill="rgba(255,255,255,0.8)" letterSpacing="0.08em">TỔNG DIỆN TÍCH</text>
+              <text x={0} y={fs * 0.45} textAnchor="middle" dominantBaseline="middle" fontFamily="BVP, sans-serif" fontWeight={800} fontSize={fs * 1.05} fill="#fff">{fmt(area * cnt, 0)} m²</text>
+            </g> : null}
+          </svg>
+          {Hh > 0.5 ? [...Array(nL)].map((_, j) => <div key={`lhl${j}`} style={{position: 'absolute', inset: 0, transform: `translateZ(${Hh * (j + 1) / nL}px)`, opacity: fo * (1 - (j + 1) / (nL + 1.5))}}>
+            <svg width={PW} height={PH} style={{position: 'absolute', inset: 0, overflow: 'visible'}}>
+              <polygon points={pts} fill={hc} fillOpacity={0.05} stroke={hc} strokeWidth={Math.max(2, fs * 0.12)} strokeLinejoin="round" />
+            </svg>
+          </div>) : null}
+        </React.Fragment>;
+      })() : null}
       {houses.map((hs: any, i: number) => { // houses rise (or drop from the sky) on lots: {lot | ring, floors, fh, at, drop, inset}
         const lot = hs.lot != null ? lots.find((l: any) => String(l.label) === String(hs.lot)) : null;
         const rr0 = hs.ring || (lot && lot.ring);
@@ -825,11 +922,11 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
         const rc = RT.road, a = (x: number) => rc + Math.round(x * 255).toString(16).padStart(2, '0');
         return <>
           <div style={{position: 'absolute', left: cx - R, top: cy - R, width: 2 * R, height: 2 * R, borderRadius: '50%', overflow: 'hidden', transform: 'translateZ(1px)', opacity: rq,
-            background: `conic-gradient(from ${ang}deg, ${a(0.55)} 0deg, ${a(0.18)} 40deg, ${a(0)} 80deg, transparent 360deg)`}}>
+            background: `conic-gradient(from ${ang - 90}deg, transparent 0deg, ${a(0.03)} 20deg, ${a(0.2)} 66deg, ${a(0.6)} 89.4deg, transparent 90deg)`}}>
             <div style={{position: 'absolute', inset: 0, backgroundImage: `linear-gradient(${a(0.13)} 1.5px, transparent 1.5px), linear-gradient(90deg, ${a(0.13)} 1.5px, transparent 1.5px)`,
               backgroundSize: '46px 46px'}} />
           </div>
-          {radar_label ? label(cx, cy + R, lerp(t, radar_at + 0.6, radar_at + 1.0) * rq, <div style={{padding: '8px 22px', borderRadius: 99, whiteSpace: 'nowrap',
+          {radar_label && !radar_top ? label(cx, cy + R, lerp(t, radar_at + 0.6, radar_at + 1.0) * rq, <div style={{padding: '8px 22px', borderRadius: 99, whiteSpace: 'nowrap',
             background: `linear-gradient(180deg, ${RT.rib[0]}, ${RT.rib[1]})`, border: `2px solid ${rc}`, color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 32, letterSpacing: '0.06em',
             boxShadow: `0 0 20px ${RT.ribGlow}`}}>{radar_label}</div>, 'radl') : null}
         </>;
@@ -843,10 +940,44 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
           background: `linear-gradient(180deg, ${RT.rib[0]} 0%, ${RT.rib[1]} 100%)`, border: `2px solid ${RT.ribEdge}`, color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 30,
           letterSpacing: '0.04em', textTransform: 'uppercase', boxShadow: '0 8px 18px rgba(0,0,0,0.5)', fontSize: 38}}>{gr.name}</div>;
       }) : null}
+      {radar_at != null && radar_r && radar_pins ? (() => {
+        // an amenity appears the moment the beam's leading edge passes over it (estate_auto mirrors this time for the SFX);
+        // a card that would sit on an earlier card has its moment (1 s), then shrinks to a name chip so the radar stays readable
+        const cx = X(site.u), cy = Y(site.v), th = cam.rot * Math.PI / 180, ct = Math.cos(cam.tilt * Math.PI / 180);
+        const items = pois.filter((x: any) => radar_pins.includes(x.name)).map((poi: any) => {
+          const px = X(poi.u), py = Y(poi.v), a = (Math.atan2(px - cx, -(py - cy)) * 180 / Math.PI + 360) % 360;
+          const sx = (px - cx) * Math.cos(th) - (py - cy) * Math.sin(th), sy = ((px - cx) * Math.sin(th) + (py - cy) * Math.cos(th)) * ct;
+          const nm = String(poi.label ?? poi.name), w = (19 * Math.max(nm.length, (poi.kicker || '').length * 0.7) + 60) * pin_scale, h = 150 * pin_scale;
+          return {poi, px, py, nm, tr: radar_at + 0.8 + ((a - 120 + 360) % 360) / 150, box: [sx - w / 2, sy - h, sx + w / 2, sy]};
+        }).sort((m: any, n: any) => m.tr - n.tr);
+        const kept: number[][] = [];
+        items.forEach((it: any) => {
+          const b = it.box;
+          it.crowd = kept.some((o) => !(b[2] < o[0] || o[2] < b[0] || b[3] < o[1] || o[3] < b[1]));
+          if (!it.crowd) kept.push(b);
+        });
+        const rq = radar_until != null ? 1 - lerp(t, radar_until, radar_until + 0.4) : 1;
+        return items.map((it: any, i: number) => {
+          const p = spring({frame: frame - it.tr * fps, fps, config: {damping: 12, stiffness: 170, mass: 0.6}}) * rq;
+          if (p <= 0.01) return null;
+          const fl = lerp(t, it.tr, it.tr + 0.6), q = it.crowd ? lerp(t, it.tr + 1.0, it.tr + 1.35, 0, 1, (x) => smooth(x)) : 0;
+          return <React.Fragment key={`rdp${i}`}>
+            {fl < 1 ? <div style={{position: 'absolute', left: it.px - 70, top: it.py - 70, width: 140, height: 140, borderRadius: '50%', border: `5px solid ${RT.roadCore}`,
+              boxShadow: `0 0 24px ${RT.road}`, transform: `translateZ(1px) scale(${0.25 + fl * 1.5})`, opacity: 1 - fl}} /> : null}
+            {q < 0.999 ? label(it.px, it.py, p * (1 - q), <IconPin name={it.nm} kicker={it.poi.kicker} icon={it.poi.glyph} />, `rdpl${i}`, it.poi.dx || 0, it.poi.dy || 0) : null}
+            {q > 0 ? chip(it.px, it.py, q * rq, it.nm, `rdpc${i}`) : null}
+          </React.Fragment>;
+        });
+      })() : null}
       {photo_pin && photo_pin.src && t >= (photo_pin.at ?? 0) ? (() => { // the house photo floating over the plot for the whole shot
         const gap = (photo_pin.hide || []).reduce((m: number, h: number[]) => Math.max(m, Math.min(lerp(t, h[0], h[0] + 0.3), 1 - lerp(t, h[1], h[1] + 0.35))), 0);
         const p = spring({frame: frame - (photo_pin.at ?? 0) * fps, fps, config: {damping: 13, stiffness: 150, mass: 0.7}}) * (photo_pin.until != null ? 1 - lerp(t, photo_pin.until, photo_pin.until + 0.3) : 1) * (1 - gap);
         return p > 0.01 ? label(X(site.u), Y(site.v), p, <PhotoPin photo={photo_pin.src} name={photo_pin.name} kicker={photo_pin.kicker} t={t} w={photo_pin.w || 260} h={photo_pin.h || 190} />, 'ppin') : null;
+      })() : null}
+      {site_tag && t >= (site_tag.at ?? 0) ? (() => { // the land listing tag riding the plot (SiteTag)
+        const gap = (site_tag.hide || []).reduce((m: number, h: number[]) => Math.max(m, Math.min(lerp(t, h[0], h[0] + 0.3), 1 - lerp(t, h[1], h[1] + 0.35))), 0);
+        const p = spring({frame: frame - (site_tag.at ?? 0) * fps, fps, config: {damping: 13, stiffness: 150, mass: 0.7}}) * (site_tag.until != null ? 1 - lerp(t, site_tag.until, site_tag.until + 0.3) : 1) * (1 - gap);
+        return p > 0.01 ? label(X(site.u), Y(site.v), p, <SiteTag title={site_tag.title} kicker={site_tag.kicker} icon={site_tag.icon} t={t} leader={site_tag.leader ?? 150} />, 'stag') : null;
       })() : null}
     </div>
     {legend && lots_at != null && lots.length ? (() => {
@@ -884,6 +1015,13 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
     <AbsoluteFill style={{background: lux ? 'linear-gradient(180deg, rgba(150,175,205,1) 0%, rgba(120,150,185,0.75) 10%, rgba(60,80,110,0) 30%)'
       : 'linear-gradient(180deg, rgba(178,204,232,1) 0%, rgba(178,204,232,0.85) 12%, rgba(178,204,232,0) 34%)',
       opacity: interpolate(cam.tilt, [8, 40], [0, 1], CL), pointerEvents: 'none'}} />
+    {radar_top && radar_at != null && radar_label ? (() => {
+      const p = lerp(t, radar_at + 0.4, radar_at + 0.9) * (radar_until != null ? 1 - lerp(t, radar_until, radar_until + 0.4) : 1);
+      return p > 0.01 ? <div style={{position: 'absolute', top: H * 0.15, left: 0, right: 0, display: 'flex', justifyContent: 'center', opacity: p, transform: `translateY(${(1 - p) * -24}px)`}}>
+        <div style={{padding: '14px 40px', borderRadius: 99, whiteSpace: 'nowrap', background: `linear-gradient(180deg, ${RT.rib[0]}, ${RT.rib[1]})`, border: `3px solid ${RT.ribEdge}`,
+          color: '#fff', fontFamily: SANS, fontWeight: 800, fontSize: 46, letterSpacing: '0.05em', boxShadow: `0 0 28px ${RT.ribGlow}, 0 12px 26px rgba(0,0,0,0.5)`}}>{radar_label}</div>
+      </div> : null;
+    })() : null}
     {compass ? <div style={{position: 'absolute', top: 120, right: 70, width: 96, height: 96, borderRadius: 99, background: 'rgba(10,14,24,0.6)',
       border: '2px solid rgba(255,255,255,0.6)', transform: `rotate(${-cam.rot}deg)`, display: 'flex', alignItems: 'center', justifyContent: 'center'}}>
       <svg width={60} height={60} viewBox="-30 -30 60 60"><polygon points="0,-26 8,0 -8,0" fill="#FF4D4D" /><polygon points="0,26 8,0 -8,0" fill="#fff" />

@@ -26,8 +26,17 @@ listing.json (everything but the address is optional):
   "plans": [{"image": "qh.jpg", "points": [[px, py, lat, lon] x4]}],   # planning map laid on the satellite (geo.py)
   "parallax": true, "captions": true, "buildings_m": 320,
   "theme": "gold" | "orange",                               # brand colour of the whole reel
-  "fps": 60                                                 # 60 = smooth map moves on phones (render ~2x longer); 30 = faster
+  "fps": 60,                                                # 60 = smooth map moves on phones (render ~2x longer); 30 = faster
+  "type": "land"                                            # ĐẤT NỀN (01/12/2026): see LAND below
 }
+
+LAND ("type": "land", or a "lot" without a "photo") — the land-plot reel, no house to show:
+  "lot": {"w": 12, "d": 20},                                # frontage × depth (m); else read from specs ("Ngang 12m", "12 x 20")
+  "price": "4,2 tỷ", "tag": {"kicker": "Khu B3 · An Phú Thịnh · 4,2 Tỷ", "title": "LÔ ĐẤT 12 × 20m"}   # tag guessed if left out
+  MAP A  clouds → city → ward slab → hexagon listing tag on the plot → routes to the landmarks → DIVE to the plot: hologram
+         lot (ghost layers, NGANG / DÀI arrows, area count-up, frontage road painted + named), slow 70° orbit, the rest dimmed
+  MAP B  main roads light up with plates → RADAR: amenities pop the moment the beam passes them, title pinned at the top →
+         dive BACK to the plot (bookend) for the price + call to action, the tag riding the plot again.
 
 What it does (all free data, cached): Nominatim (address, ward + city boundaries), Overpass (amenities, main roads,
 rivers), OSRM (driving routes, km, minutes), Esri imagery (credit stays on screen), Wikimedia Commons photos of the
@@ -396,7 +405,7 @@ def lot_and_facing(vector: dict, su: float, sv: float, mpu: float, width: float,
     """The plot as a width × depth rectangle against the nearest road (OSM), and the direction it faces (towards that road).
     A street-address geocode sits on the road itself: then the lot goes on the left side of the road, ~5 m from its centre line."""
     to_m = lambda q: ((q[0] - su) * mpu, -(q[1] - sv) * mpu)  # local metres: x east, y north
-    best = None
+    best = named = None
     for r in vector.get("roads", []):
         pts = [to_m(q) for q in r["pts"]]
         for (ax, ay), (bx, by) in zip(pts, pts[1:]):
@@ -406,10 +415,14 @@ def lot_and_facing(vector: dict, su: float, sv: float, mpu: float, width: float,
             qx, qy = ax + dx * tt, ay + dy * tt
             d = math.hypot(qx, qy)
             if best is None or d < best[0]:
-                best = (d, qx, qy, dx, dy, r.get("name", ""))
+                best = (d, qx, qy, dx, dy, r.get("name", ""), pts)
+            if r.get("name") and (named is None or d < named[0]):
+                named = (d, qx, qy, dx, dy, r["name"], pts)
     if not best:
         return None
-    d, qx, qy, dx, dy, name = best
+    if not best[5] and named and named[0] < best[0] + 25:  # an unnamed alley 10 m nearer loses to the named street
+        best = named
+    d, qx, qy, dx, dy, name, rpts = best
     L = math.hypot(dx, dy) or 1.0
     tx, ty = dx / L, dy / L
     if d < 7:
@@ -424,8 +437,17 @@ def lot_and_facing(vector: dict, su: float, sv: float, mpu: float, width: float,
               (fx + tx * hw + nx * depth, fy + ty * hw + ny * depth)]
     cx, cy = fx + nx * depth / 2, fy + ny * depth / 2
     bearing = math.degrees(math.atan2(-nx, -ny)) % 360
+    dense = []  # the frontage road, densified every ~8 m and clipped to 130 m around the plot (painted in the land reel)
+    for (ax, ay), (bx, by) in zip(rpts, rpts[1:]):
+        n = max(1, int(math.hypot(bx - ax, by - ay) / 8))
+        dense += [(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) for i in range(n)]
+    dense.append(rpts[-1])
+    near = [q for q in dense if math.hypot(q[0] - qx, q[1] - qy) < 130]
+    lab = (qx + tx * (hw + 16), qy + ty * (hw + 16))  # the road's name pill sits beside the plot, on the road
     return {"ring": [[su + x / mpu, sv - y / mpu] for x, y in ring_m], "center": [su + cx / mpu, sv - cy / mpu],
-            "facing_deg": round(bearing, 1), "facing": geo.facing_name(bearing), "road": name}
+            "facing_deg": round(bearing, 1), "facing": geo.facing_name(bearing), "road": name,
+            "road_pts": [[su + x / mpu, sv - y / mpu] for x, y in near], "road_label_at": [su + lab[0] / mpu, sv - lab[1] / mpu],
+            "road_ang": round(math.degrees(math.atan2(-ty, tx)), 1)}
 
 
 # ------------------------------------------------------------------ gather (data + map)
@@ -514,6 +536,8 @@ def gather(cfg: dict, out: Path) -> dict:
     print(f"[đường] {', '.join(p['name'] for p in plates) or '(OSM không có tên đường lớn quanh đây)'}")
     width = num_in(cfg.get("specs"), ("mặt tiền", "ngang"), r"(\d+(?:[.,]\d+)?)\s*m", 5.0)
     depth = num_in(cfg.get("specs"), ("dài", "sâu", "diện tích"), r"x\s*(\d+(?:[.,]\d+)?)", 18.0)
+    if cfg.get("lot"):
+        width, depth = float(cfg["lot"].get("w", width)), float(cfg["lot"].get("d", depth))
     floors = int(num_in(cfg.get("specs"), ("tầng",), r"(\d+)\s*tầng", 4))
     lot = lot_and_facing(gm.get("vector", {}), su, sv, mpu, width, depth)
     if lot:
@@ -892,6 +916,216 @@ def layout(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
     return {"props": props, "duration": total, "sfx": sfx, "vo": vo}
 
 
+def is_land(cfg: dict) -> bool:
+    return cfg.get("type") == "land" or (bool(cfg.get("lot")) and not cfg.get("photo"))
+
+
+def price_text(cfg: dict) -> str | None:
+    pr = cfg.get("price")
+    if not pr:
+        return None
+    return pr if isinstance(pr, str) else pr.get("value")
+
+
+def land_tag(ctx: dict) -> dict:
+    cfg, lot = ctx["cfg"], ctx["lot"] or {}
+    tag = dict(cfg.get("tag") or {})
+    if "title" not in tag:
+        tag["title"] = f"LÔ ĐẤT {fmt_n(lot.get('w', 0))} × {fmt_n(lot.get('d', 0))}m" if lot else (cfg.get("title") or "LÔ ĐẤT")
+    if "kicker" not in tag:
+        bits = [cfg.get("kicker") or ("Phường " + ctx["ward_name"] if ctx["ward_name"] else None), price_text(cfg)]
+        tag["kicker"] = " · ".join(b for b in bits if b)
+    tag.setdefault("icon", "doc")
+    return tag
+
+
+def fmt_n(x: float) -> str:
+    return (f"{x:.1f}".rstrip("0").rstrip(".")).replace(".", ",")
+
+
+def voice_lines_land(ctx: dict) -> dict:
+    cfg, gm, lot = ctx["cfg"], ctx["gm"], ctx["lot"]
+    title = cfg.get("title") or "Lô đất"
+    routes = [p for p in gm["pois"] if p.get("line")]
+    near = [p for p in gm["pois"] if not p.get("line")]
+    city_sp = ("thành phố " + ctx["city_name"]) if ctx["city_label"].startswith("TP.") else ctx["city_name"]
+    L = {"intro": f"{title} nằm tại phường {ctx['ward_name']}, {city_sp}."}
+    if routes:
+        L["routes"] = "Chỉ " + join_vi([f"khoảng {p['min']} phút tới {p['kicker'].lower()} {p['label']}" for p in routes]) + "."
+    sp = []
+    if lot:
+        sp.append(f"Kích thước {fmt_n(lot['w'])} nhân {fmt_n(lot['d'])} mét, tổng {fmt_n(lot['w'] * lot['d'])} mét vuông, hướng {lot['facing']}")
+    low1 = lambda x: x[:1].lower() + x[1:] if len(x) > 1 and not x[1:2].isupper() else x
+    sp += [f"{r['k'].lower()} {low1(r['v'])}" for r in (cfg.get("specs") or []) if not any(w in r["k"].lower() for w in ("ngang", "dài", "diện tích", "kích thước"))]
+    if sp:
+        L["spec"] = (", ".join(sp))[0].upper() + (", ".join(sp))[1:] + "."
+    if ctx["plates"]:
+        L["roads"] = f"Kết nối trực tiếp {join_vi([p['name'] for p in ctx['plates'][:3]])}."
+    if near:
+        kinds = []
+        for p in near:
+            kk = (p.get("kicker") or "").lower()
+            if kk and kk not in kinds:
+                kinds.append(kk)
+        L["reach"] = f"Trong bán kính {ctx.get('radar_txt', 'vài cây số')}, có đủ {join_vi(kinds[:4] or ['tiện ích'])}."
+    cmp_, pv = cfg.get("compare"), price_text(cfg)
+    if cmp_:
+        L["price"] = f"Giá thị trường {cmp_['old']['v']}, nay chỉ còn {cmp_['new']['v']} {cmp_['new'].get('note', '')}. Liên hệ ngay để xem đất trực tiếp."
+    elif pv:
+        L["price"] = f"Giá chỉ {pv}. Liên hệ ngay để xem đất trực tiếp."
+    else:
+        L["price"] = "Liên hệ ngay để xem đất trực tiếp."
+    L.update(cfg.get("script") or {})
+    return L
+
+
+def radar_info(ctx: dict) -> tuple[float, str]:
+    """radius (mercator units) that holds every nearby amenity, and its label text"""
+    su, sv, mpu = ctx["su"], ctx["sv"], ctx["mpu"]
+    near = [p for p in ctx["gm"]["pois"] if not p.get("line")]
+    rad_m = max([math.hypot(p["u"] - su, p["v"] - sv) * mpu for p in near] or [0]) * 1.12
+    rtxt = f"{round(rad_m / 50) * 50:.0f} M" if rad_m < 950 else f"{rad_m / 1000:.1f} KM".replace(".", ",").replace(",0 ", " ")
+    return rad_m / mpu, rtxt
+
+
+def layout_land(ctx: dict, vo: dict, beats: list[float] | None = None) -> dict:
+    """ĐẤT NỀN: two continuous map shots (see LAND in the module doc). Same data, voice, music, SFX and captions as layout()."""
+    cfg, gm, out = ctx["cfg"], ctx["gm"], ctx["out"]
+    su, sv, mpu = ctx["su"], ctx["sv"], ctx["mpu"]
+    nb = (lambda x: next((b for b in beats if b >= x - 0.02), x) if beats and x - 0.5 < beats[-1] else x) if beats else (lambda x: x)
+    dur = lambda k: vo.get(k, {}).get("dur", 0.0)
+    base = {k: gm[k] for k in ("levels", "site", "pois", "scale", "mpu") if k in gm}
+    vec = gm.get("vector", {})
+    line_c, fill_c = THEME_LINE.get(cfg.get("theme", "gold"), THEME_LINE["gold"])
+    base.update({"credit": gm["credit"], "look": "agency", "clean": True, "clean_dim": 0.8, "compass": False, "pin_style": "photo", "pin_scale": 0.95,
+                 "handheld": 0.3, "color": line_c, "fill": fill_c, "vector": {"roads": [], "water": [], "parks": [], "rivers": vec.get("rivers", []), "buildings": vec.get("buildings", [])}})
+    cam = lambda t, z, tilt=0, rot=0, du=0.0, dv=0.0: {"t": round(t, 3), "u": su + du, "v": sv + dv, "z": z, "tilt": tilt, "rot": rot}
+    routes = [p for p in gm["pois"] if p.get("line")]
+    near = [p for p in gm["pois"] if not p.get("line")]
+    plates, lot = ctx["plates"], ctx["lot"]
+    tag = land_tag(ctx)
+    for p in base["pois"]:
+        lab = str(p.get("label") or p["name"]).split("(")[0].strip()
+        while len(lab) > 24 and " " in lab:
+            lab = lab.rsplit(" ", 1)[0]
+        p["label"] = lab
+    scenes, layers, sfx, lines_at = [], [], [], {}
+    holo = None
+    if lot:
+        span = max(lot["w"], lot["d"])
+        zl = min(21.3, z_fit(2.2 * span / mpu, 2.2 * span / mpu, 1.0, 0.62))
+        holo = {"ring": lot["ring"], "w": lot["w"], "d": lot["d"], "height_m": max(2.4, 0.16 * span), "layers": 5, "color": "#5FE6FF",
+                "road": {"pts": lot["road_pts"], "name": lot["road"], "label_at": lot["road_label_at"], "ang": lot["road_ang"], "width_m": 3.5} if len(lot.get("road_pts", [])) > 1 else None}
+
+    def dive(keys: list, t_in: float, hold: float, rot0: float) -> tuple[float, float]:
+        """camera dives onto the plot and orbits ~70° while the hologram plays; returns (beat start, beat end)"""
+        dd = 1.2 + 0.14 * max(0.0, zl - keys[-1]["z"])  # a long dive (city -> plot) gets more time, ~2.3 s from z12
+        keys += [cam(t_in + dd, zl - 0.35, 50, rot0), cam(t_in + dd + hold, zl, 60, rot0 + 70)]
+        return t_in + dd - 0.4, t_in + dd + hold
+
+    # ---------------- MAP A: clouds → city → ward → tag → routes → dive to the hologram lot
+    wb, lb = ctx["wb"], ctx["lb"]
+    wu, wv = ((wb[0] + wb[2]) / 2 - su, (wb[1] + wb[3]) / 2 - sv) if ctx["ward_ring"] else (0.0, 0.0)
+    zc, zw = ctx["z_city"], ctx["z_ward"]
+    lines_at["intro"] = 2.7
+    a1 = nb(max(6.6, 2.7 + dur("intro") + 0.35))
+    keys = [cam(0, zc - 0.4, 0, 0, wu, wv), cam(1.9, zc + 0.25, 0, 0, wu, wv), cam(4.3, zw, 22, -6, wu, wv), cam(a1, zw + 0.45, 30, -10, wu * 0.25, wv * 0.25)]
+    A = dict(base, clouds_until=1.7,
+             areas=([{"ring": ctx["city_ring"], "name": ctx["city_label"], "at": 0.5, "until": 2.5, "lift": 0.025, "name_size": 0.11, "name_rot": -12}] if ctx["city_ring"] else [])
+             + ([{"ring": ctx["ward_ring"], "name": ctx["ward_name"].upper(), "at": 2.9, "until": a1 - 2.0, "lift": 0.12, "keep": True, "name_size": 0.17}] if ctx["ward_ring"] else []))
+    sfx += [(0.0, "whoosh_air", 0.5), (0.5, "sparkle", 0.35), (2.6, "whoosh", 0.45), (2.95, "boom", 0.4), (a1 - 1.3, "pop", 0.5)]
+    t = a1
+    if routes:
+        mu, mv = (lb[0] + lb[2]) / 2 - su, (lb[1] + lb[3]) / 2 - sv
+        lines_at["routes"] = a1 + 0.3
+        step = max(1.7, (dur("routes") + 0.2) / len(routes))
+        rts = [{"name": p["name"], "at": round(nb(a1 + 0.5 + i * step), 3), "dur": 1.4} for i, p in enumerate(routes)]
+        t = nb(max(rts[-1]["at"] + 2.0, a1 + 0.3 + dur("routes") + 0.2))
+        keys += [cam(a1 + 1.1, ctx["z_routes"], 26, 4, mu, mv), cam(t, ctx["z_routes"] + 0.2, 30, 8, mu, mv)]
+        A.update(routes=rts, volna=True)
+        sfx += [(a1, "whoosh", 0.4)] + [(r["at"], "data", 0.25) for r in rts] + [(r["at"] + 1.35, "pop", 0.5) for r in rts]
+    tag_hide = []
+    if holo:
+        lines_at["spec"] = t + 1.4
+        hold = max(5.5, dur("spec") + 1.4)
+        h0, h1 = dive(keys, t, hold, -20)
+        A["lot_holo"] = dict(holo, beats=[[round(h0, 3), round(h1 - 0.2, 3)]], rot_ref=15)
+        A["focus"] = {"at": h0, "r": 2.6 * max(lot["w"], lot["d"]) / mpu, "dim": 0.62, "until": h1 - 0.3}
+        tag_hide.append([h0 - 0.3, h1 - 0.1])
+        sfx += [(t, "whoosh_air", 0.5), (h0 + 0.1, "sparkle", 0.3), (h0 + 0.6, "riser", 0.3), (h0 + 0.95, "click", 0.4), (h0 + 1.25, "click", 0.4), (h0 + 1.9, "shimmer", 0.3)]
+        t = nb(h1)
+    A["site_tag"] = dict(tag, at=round(a1 - 1.0, 3), hide=tag_hide)
+    A["camera"] = keys
+    scenes.append({"comp": "GeoMap", "at": 0.0, "dur": round(t, 3), "props": A})
+    b0 = t
+
+    # ---------------- MAP B: roads → radar finds the amenities → back to the plot for the price
+    rad, rtxt = radar_info(ctx)
+    fp = [[su, sv]] + [[p["u"], p["v"]] for p in near] + [g["label_at"] for g in plates] + [[su - rad, sv - rad], [su + rad, sv + rad]]
+    fb = bbox(fp)
+    z4 = min(16.6, z_fit(fb[2] - fb[0], fb[3] - fb[1], 0.78, 0.44))
+    keysB = [cam(0, z4 + 0.5, 48, -18), cam(1.6, z4 + 0.2, 44, -10)]
+    B = dict(base)
+    tc = 0.0
+    if plates:
+        lines_at["roads"] = b0 + 0.3
+        gst = 1.0 + 0.5 * max(0, len(plates) - 1)
+        d1 = max(1.0 + gst + 1.6, 0.3 + dur("roads") + 0.5)
+        B.update(glow_roads=place_plates(plates, keysB, lambda i: 0.9 + i * 0.5, su, sv, mpu, []), glow_roads_at=0.4, glow_step=0.5)
+        sfx += [(b0, "whoosh", 0.4)] + [(b0 + 0.4 + i * 0.5, "data", 0.22) for i in range(len(plates))]
+        tc = nb(b0 + d1) - b0
+        B["glow_labels_until"] = tc - 0.1
+    if near:
+        lines_at["reach"] = b0 + tc + 0.3
+        ra = tc + 0.2
+        d2 = max(4.8, 0.3 + dur("reach") + 1.0)
+        B.update(radar_at=round(ra, 3), radar_r=rad, radar_label=f"RADAR TIỆN ÍCH · {rtxt}", radar_top=True, radar_pins=[p["name"] for p in near])
+        sfx.append((b0 + ra, "scan", 0.45))
+        for p in near:  # mirrors GeoMap: a pin pops when the beam's leading edge reaches its bearing
+            a = (math.degrees(math.atan2(p["u"] - su, -(p["v"] - sv))) + 360) % 360
+            sfx.append((b0 + ra + 0.8 + ((a - 120 + 360) % 360) / 150, "pop", 0.4))
+        zr = z_fit(2.25 * rad, 2.25 * rad, 1.0, 0.8)  # the ring fills the width (tilted, so it is shorter than it is wide)
+        keysB += [cam(ra + 0.7, zr, 40, 0), cam(ra + d2, zr - 0.08, 38, 14)]
+        tc = nb(b0 + ra + d2) - b0
+        B["radar_until"] = tc - 0.1
+    lines_at["price"] = b0 + tc + 1.2
+    d3 = max(5.0, 1.2 + dur("price") + 1.2)
+    if holo:
+        h0, h1 = dive(keysB, tc, d3 - 1.5, 30)
+        B["lot_holo"] = dict(holo, beats=[[round(h0, 3), round(h1 + 1.0, 3)]], rot_ref=65)
+        B["focus"] = {"at": h0, "r": 2.6 * max(lot["w"], lot["d"]) / mpu, "dim": 0.55}
+        sfx += [(b0 + tc, "whoosh_air", 0.5), (b0 + h0 + 0.95, "click", 0.35), (b0 + h0 + 1.25, "click", 0.35)]
+    else:
+        keysB.append(cam(tc + d3, z4 - 0.3, 36, 24))
+    if cfg.get("compare"):
+        layers.append({"comp": "PriceCompare", "at": round(b0 + tc + 1.0, 3), "dur": round(d3 - 1.0, 3),
+                       "props": {"old": cfg["compare"]["old"], "new": cfg["compare"]["new"], "at": 0.2, "y": 0.84}})
+        sfx += [(b0 + tc + 1.2, "pop", 0.5), (b0 + tc + 1.8, "slash", 0.5), (b0 + tc + 2.4, "kaching", 0.55)]
+    else:
+        sfx.append((b0 + tc + 1.6, "kaching", 0.5))
+    tc += d3
+    B["site_tag"] = dict(tag, at=0.2)
+    B["camera"] = keysB
+    scenes.append({"comp": "GeoMap", "at": round(b0, 3), "dur": round(tc, 3), "props": B})
+    total = round(b0 + tc, 2)
+
+    caps = []
+    for k, t0 in lines_at.items():
+        if k in vo and vo[k].get("dur"):
+            caps += chunks_for(vo[k]["text"], t0, vo[k]["dur"])
+            vo[k]["at"] = round(t0, 3)
+    if caps and cfg.get("captions", True):
+        layers.append({"comp": "ReelCaption", "at": 0.0, "dur": total, "props": {"chunks": caps, "y": 0.74}})
+    props = {"scenes": scenes, "layers": layers, "flashes": [], "xfade": 0.6, "reel_theme": cfg.get("theme", "gold")}
+    if cfg.get("badge"):
+        props["badge"] = cfg["badge"]
+    (out / "reel_props.json").write_text(json.dumps(props, ensure_ascii=False, indent=1), encoding="utf-8")
+    (out / "credits.txt").write_text("Ảnh vệ tinh: Esri, Maxar, Earthstar Geographics. Bản đồ, tiện ích: © OpenStreetMap. Đường đi: OSRM (ước tính).\n"
+                                    + "\n".join(ctx["credits"]) + "\n", encoding="utf-8")
+    print(f"[kịch bản đất nền] {len(scenes)} cảnh liền, {total:.1f} s -> {out / 'reel_props.json'}")
+    return {"props": props, "duration": total, "sfx": sfx, "vo": vo}
+
+
 # ------------------------------------------------------------------ audio
 SFX_FILES = {  # name -> candidates in assets/sfx (first that exists)
     "whoosh": ["mine/whoosh_1_chrysalyn_fast_cinematic_whoosh_.mp3", "whoosh.wav"],
@@ -989,7 +1223,11 @@ def main():
         ap.error("cần --address hoặc listing.json có address / at")
     out = Path(a.out).resolve()
     ctx = gather(cfg, out)
-    lines = voice_lines(ctx)
+    land = is_land(cfg)
+    if land:
+        ctx["radar_txt"] = radar_info(ctx)[1].lower().replace(" km", " cây số").replace(" m", " mét")
+    lines = voice_lines_land(ctx) if land else voice_lines(ctx)
+    lay = layout_land if land else layout
     vcfg = cfg.get("voice", {"engine": "edge"})
     vo = {}
     if vcfg is not False:
@@ -1018,10 +1256,10 @@ def main():
             vo[k] = {"text": text, "spoken": spoken, "wav": str(wav), "dur": d}
             print(f"[giọng] {k} {d:.1f}s: {text}")
     (out / "loi_thoai.txt").write_text("\n".join(f"{k}: {t}" for k, t in lines.items()), encoding="utf-8")
-    rough = layout(ctx, vo)  # timing without beats, to size the music
+    rough = lay(ctx, vo)  # timing without beats, to size the music
     music = music_for(cfg, out, rough["duration"])
     beats = beat_grid(music, out)
-    res = layout(ctx, vo, beats) if beats else rough
+    res = lay(ctx, vo, beats) if beats else rough
     if beats:
         print(f"[nhịp] {len(beats)} phách, các mốc cảnh rơi đúng phách")
     if a.plan_only:

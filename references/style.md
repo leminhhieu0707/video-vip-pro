@@ -535,6 +535,30 @@ the voice's order (`pin_groups[{focus: true, step}]`): the newest is the big car
 and a chip that would land on an earlier one fades out (`no_chip`). The house photo card in MAP B waits for the price
 beat — the radar centre, the light lines and the 3D house mark the plot before that.
 
+**v5 — LAND REEL / ĐẤT NỀN (01/12/2026, `"type": "land"`):** learnt from the Đình Văn Media land reel (FB reel
+29927781333576444, mổ băng in `Videos\Mo Bang BDS\phan_tich\fb_29927781333576444`): 52 s, ONE continuous camera, a TTS voice of
+9 lines (~5 s each) and every line owns one map beat — vị trí → khoảng cách → kích thước/hướng/hạ tầng → pháp lý → trục đường
+→ phút tới tiện ích → bán kính tiện ích → giá → CTA; the plot is shown twice (dive at 11 s, back at 42 s) and the reel ends on
+it. What we took, and how ours differs:
+- `site_tag` (SiteTag): a hexagon badge (doc icon) + gradient card "Khu B3 · … · 4,2 tỷ / LÔ ĐẤT 12 × 20m" on a stem over a
+  pulsing dot, riding the plot at screen size through every zoom (hidden while the camera is down on the hologram). Ours: theme
+  colours + a light passing over the card. Tag guessed from `kicker` / ward + `price` + lot size unless `tag` is given.
+- `lot_holo`: the plot as a cyan hologram — outline draws, 5 ghost layers rise and breathe, a white scan line crosses it once,
+  corner dots pulse, double arrows 2.6 m outside the edges with pills lying on the ground (NGANG on the BACK edge, parallel to
+  the frontage, so it never sits on the road; DÀI on the side, cream), "TỔNG DIỆN TÍCH" plate counting up to w × d, the
+  frontage road painted yellow with its name pill along it (the nearest NAMED road wins over an unnamed alley ≤ 25 m nearer).
+  The camera dives to ~z 21 (plot ≈ 45 % of the width, the satellite is soft there — that is fine, the reel's was too) and
+  orbits ~70° while the rest sinks into `focus`. `beats` [[at, until], …] replays it (the bookend).
+- Radar: `radar_pins` [names] pop the moment the beam's LEADING edge passes them (flash ring + pop SFX at the same time,
+  mirrored in estate_auto), `radar_top` pins "RADAR TIỆN ÍCH · 4,2 KM" at the top, the camera fits the ring to the width. A
+  card that would land on an earlier one has its second, then shrinks to a name chip. The beam now trails its tail behind
+  the leading edge (it used to fade ahead of it — affects the house reel's radar too).
+- Land voice (`voice_lines_land`): "Kích thước 12 nhân 20 mét, tổng 240 mét vuông, hướng …" + the non-size specs, "Kết nối trực
+  tiếp …", "Trong bán kính … có đủ …", "Giá chỉ … Liên hệ ngay để xem đất trực tiếp." (`script` still overrides any line).
+  No SpecSheet / house / sun / drive areas in land mode; `compare` still shows PriceCompare on the bookend.
+- Not taken: their fixed 3-line hook text over the whole video (our ReelCaption follows the voice instead), their
+  "Skill Antigravity" branding. Test build: `Videos\Mo Bang BDS\thu_dat_nen` (Quy Nhơn, 12 × 20 m).
+
 Make it ours, not the reel's: real km / minutes on every card, real photos of the places, the ward from OSM (label it
 "ranh phường theo OpenStreetMap" if the viewer could take it as a legal boundary), credits kept. Never fake a price: the
 `compare` numbers come from the user. Rendering note: the coarse satellite levels are skipped once a finer one is in
