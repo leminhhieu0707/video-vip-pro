@@ -235,7 +235,7 @@ const IconPin: React.FC<{name: string; kicker?: string; icon?: string; p?: numbe
 /** SiteTag — the listing tag of a land reel (đất nền): a hexagon badge with an icon + a gradient card "kicker / LÔ ĐẤT 12 × 20m"
  *  on a thin stem over a pulsing ground dot. It rides the plot through every zoom at screen size, so the viewer never loses the lot.
  *  Learnt from the Đình Văn Media land reel (01/12/2026); ours adds a light that passes over the card and follows the theme colours. */
-const SiteTag: React.FC<{title: string; kicker?: string; icon?: string; p?: number; t?: number; leader?: number}> = ({title, kicker, icon = 'doc', p = 1, t = 0, leader = 150}) => {
+const SiteTag: React.FC<{title: string; kicker?: string; icon?: string; p?: number; t?: number; leader?: number; bare?: boolean}> = ({title, kicker, icon = 'doc', p = 1, t = 0, leader = 150, bare = false}) => {
   const sh = ((t * 0.45) % 2.2) - 0.6;
   return <div style={{display: 'flex', flexDirection: 'column', alignItems: 'center', opacity: Math.min(1, p * 1.6), transform: `translateY(${(1 - p) * 26}px) scale(${0.85 + 0.15 * p})`, transformOrigin: '50% 100%'}}>
     <div style={{display: 'flex', alignItems: 'center', filter: 'drop-shadow(0 10px 18px rgba(0,0,0,0.55))'}}>
@@ -253,8 +253,41 @@ const SiteTag: React.FC<{title: string; kicker?: string; icon?: string; p?: numb
         <div style={{position: 'absolute', inset: 0, background: `linear-gradient(105deg, transparent ${sh * 100 - 10}%, rgba(255,255,255,0.35) ${sh * 100}%, transparent ${sh * 100 + 10}%)`}} />
       </div>
     </div>
-    <div style={{width: 3, height: leader * Math.min(1, p * 1.3), background: `linear-gradient(${RT.pinEdge}, rgba(255,255,255,0.15))`}} />
-    <div style={{width: 20, height: 20, borderRadius: 99, background: RT.dot, boxShadow: `0 0 0 ${6 + 5 * Math.abs(Math.sin(t * 3))}px ${RT.frameGlow}, 0 0 22px ${RT.dotGlow}`}} />
+    {bare ? null : <div style={{width: 3, height: leader * Math.min(1, p * 1.3), background: `linear-gradient(${RT.pinEdge}, rgba(255,255,255,0.15))`}} />}
+    {bare ? null : <div style={{width: 20, height: 20, borderRadius: 99, background: RT.dot, boxShadow: `0 0 0 ${6 + 5 * Math.abs(Math.sin(t * 3))}px ${RT.frameGlow}, 0 0 22px ${RT.dotGlow}`}} />}
+  </div>;
+};
+/** PoiTag — a flat amenity label in SCREEN space (land reel radar): an icon teardrop standing on a glowing ground ring and a
+ *  navy pill "kicker / NAME" beside it, left or right (side), lifted by dy with an elbow line when a neighbour holds that row.
+ *  Same size at every zoom, never tilts with the map, so close amenities stack in rows instead of covering each other. */
+const POI_PILL = (name: string, kicker?: string) => [Math.max(name.length * 21.5, (kicker || '').length * 12) + 40, kicker ? 80 : 58];
+const PoiTag: React.FC<{name: string; kicker?: string; icon?: string; side: number; dy: number; p: number; q: number; t: number}> = ({name, kicker, icon = 'pin', side, dy, p, q, t}) => {
+  const [pw, ph] = POI_PILL(name, kicker), hy = -44; // pill row is centred on the pin head
+  const ps = Math.min(1, p * 1.4), pl = q * Math.min(1, Math.max(0, p * 1.6 - 0.35)); // the pin lands first, the pill slides out of it
+  return <div style={{position: 'absolute', width: 0, height: 0}}>
+    <div style={{position: 'absolute', left: -26, top: -11, width: 52, height: 22, borderRadius: '50%', border: '2px solid rgba(95,230,255,0.85)',
+      background: 'radial-gradient(ellipse, rgba(95,230,255,0.55) 0%, rgba(95,230,255,0) 70%)', boxShadow: '0 0 16px #5FE6FF',
+      transform: `scale(${ps * (1 + 0.12 * Math.sin(t * 3.2))})`, opacity: ps}} />
+    {dy !== 0 && pl > 0.01 ? <svg style={{position: 'absolute', left: Math.min(0, side * 34) - 2, top: Math.min(hy, hy + dy) - 2, overflow: 'visible'}} width={36} height={Math.abs(dy) + 4}>
+      <polyline points={side > 0 ? `2,${dy > 0 ? 2 : Math.abs(dy) + 2} 14,${dy > 0 ? 2 : Math.abs(dy) + 2} 22,${dy > 0 ? Math.abs(dy) + 2 : 2} 36,${dy > 0 ? Math.abs(dy) + 2 : 2}`
+        : `34,${dy > 0 ? 2 : Math.abs(dy) + 2} 22,${dy > 0 ? 2 : Math.abs(dy) + 2} 14,${dy > 0 ? Math.abs(dy) + 2 : 2} 0,${dy > 0 ? Math.abs(dy) + 2 : 2}`}
+        fill="none" stroke={RT.ribEdge} strokeWidth={2.5} opacity={pl} />
+    </svg> : null}
+    <div style={{position: 'absolute', left: -25, top: -66, width: 50, height: 64, transform: `translateY(${(1 - ps) * -40}px) scale(${0.5 + 0.5 * ps})`, transformOrigin: '50% 100%', opacity: ps}}>
+      <svg width={50} height={64} viewBox="0 0 60 78" style={{position: 'absolute', inset: 0, filter: 'drop-shadow(0 5px 6px rgba(0,0,0,0.5))'}}>
+        <defs><linearGradient id="ptG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={RT.pin[0]} /><stop offset="1" stopColor={RT.pin[1]} /></linearGradient></defs>
+        <path d="M30 2C14.5 2 3 13.5 3 28c0 19 27 47 27 47s27-28 27-47C57 13.5 45.5 2 30 2z" fill="url(#ptG)" stroke={RT.pinEdge} strokeWidth={2} />
+      </svg>
+      <div style={{position: 'absolute', left: 0, right: 0, top: 9, display: 'flex', justifyContent: 'center'}}><Icon24 name={icon} size={24} /></div>
+    </div>
+    {pl > 0.01 ? <div style={{position: 'absolute', top: hy + dy - ph / 2, height: ph, width: pw, ...(side > 0 ? {left: 34} : {left: -34 - pw}),
+      opacity: pl, transform: `translateX(${(1 - pl) * -side * 26}px) scaleX(${0.7 + 0.3 * pl})`, transformOrigin: side > 0 ? '0% 50%' : '100% 50%',
+      boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: side > 0 ? 'flex-start' : 'flex-end', padding: '0 20px',
+      borderRadius: 10, whiteSpace: 'nowrap', background: `linear-gradient(180deg, ${RT.rib[0]} 0%, ${RT.rib[1]} 100%)`, border: `1.5px solid ${RT.ribEdge}`,
+      boxShadow: `0 6px 16px rgba(0,0,0,0.5), 0 0 12px ${RT.ribGlow}`}}>
+      {kicker ? <div style={{fontFamily: SANS, fontWeight: 600, fontSize: 22, lineHeight: 1.15, color: RT.kick}}>{kicker}</div> : null}
+      <div style={{fontFamily: SANS, fontWeight: 800, fontSize: 34, lineHeight: 1.15, color: '#fff', textTransform: 'uppercase'}}>{name}</div>
+    </div> : null}
   </div>;
 };
 const LUX = {cap: {fontFamily: SANS, fontWeight: 600, letterSpacing: '0.26em', textTransform: 'uppercase' as const},
@@ -318,6 +351,16 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
   const X = (u: number) => PW / 2 + (u - cam.u) * k, Y = (v: number) => PH / 2 + (v - cam.v) * k;
   const o = Math.min(interpolate(t, [0, 0.25], [0, 1], CL), exit(frame, fps, duration, 0.25));
   const counter = `rotateZ(${-cam.rot}deg) rotateX(${-cam.tilt}deg)`; // labels stand up
+  // ground point (mercator u, v) -> screen px under camera c: perspective(1.25H) rotateX(tilt) rotateZ(rot) about the screen centre.
+  // The land-reel labels live in a flat overlay at this point: constant size at every zoom, clamped inside the frame, laid out
+  // against each other in screen space — the tilted plane made them swell, shrink and slide out of the frame (01/12 feedback).
+  const proj = (c: {u: number; v: number; z: number; tilt: number; rot: number}, u: number, v: number) => {
+    const kk = 256 * scale * Math.pow(2, c.z), dx = (u - c.u) * kk, dy = (v - c.v) * kk;
+    const r = c.rot * Math.PI / 180, a = c.tilt * Math.PI / 180, Pp = H * 1.25;
+    const x1 = dx * Math.cos(r) - dy * Math.sin(r), y1 = dx * Math.sin(r) + dy * Math.cos(r);
+    const y2 = y1 * Math.cos(a), z2 = y1 * Math.sin(a), s = Pp / Math.max(1, Pp - z2);
+    return [W / 2 + x1 * s, H / 2 + y2 * s, s];
+  };
   const label = (x: number, y: number, p: number, node: React.ReactNode, key: string, dx = 0, dy = 0) => <div key={key} style={{position: 'absolute', left: x, top: y,
     transform: `translate(-50%, -100%) ${counter} translate(${dx}px, ${dy + (1 - p) * 30}px) scale(${(0.6 + 0.4 * p) * pin_scale})`, transformOrigin: '50% 100%', opacity: Math.min(1, p * 1.5)}}>{node}</div>;
   // a card that has had its moment shrinks to a small name chip on its dot, so only the newest card is big (pin_focus)
@@ -956,17 +999,11 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
           it.crowd = kept.some((o) => !(b[2] < o[0] || o[2] < b[0] || b[3] < o[1] || o[3] < b[1]));
           if (!it.crowd) kept.push(b);
         });
-        const rq = radar_until != null ? 1 - lerp(t, radar_until, radar_until + 0.4) : 1;
-        return items.map((it: any, i: number) => {
-          const p = spring({frame: frame - it.tr * fps, fps, config: {damping: 12, stiffness: 170, mass: 0.6}}) * rq;
-          if (p <= 0.01) return null;
-          const fl = lerp(t, it.tr, it.tr + 0.6), q = it.crowd ? lerp(t, it.tr + 1.0, it.tr + 1.35, 0, 1, (x) => smooth(x)) : 0;
-          return <React.Fragment key={`rdp${i}`}>
-            {fl < 1 ? <div style={{position: 'absolute', left: it.px - 70, top: it.py - 70, width: 140, height: 140, borderRadius: '50%', border: `5px solid ${RT.roadCore}`,
-              boxShadow: `0 0 24px ${RT.road}`, transform: `translateZ(1px) scale(${0.25 + fl * 1.5})`, opacity: 1 - fl}} /> : null}
-            {q < 0.999 ? label(it.px, it.py, p * (1 - q), <IconPin name={it.nm} kicker={it.poi.kicker} icon={it.poi.glyph} />, `rdpl${i}`, it.poi.dx || 0, it.poi.dy || 0) : null}
-            {q > 0 ? chip(it.px, it.py, q * rq, it.nm, `rdpc${i}`) : null}
-          </React.Fragment>;
+        return items.map((it: any, i: number) => { // the card itself is drawn flat in the screen overlay (radarLay)
+          const fl = lerp(t, it.tr, it.tr + 0.6);
+          if (t < it.tr || fl >= 1) return null;
+          return <div key={`rdf${i}`} style={{position: 'absolute', left: it.px - 70, top: it.py - 70, width: 140, height: 140, borderRadius: '50%', border: `5px solid ${RT.roadCore}`,
+            boxShadow: `0 0 24px ${RT.road}`, transform: `translateZ(1px) scale(${0.25 + fl * 1.5})`, opacity: 1 - fl}} />;
         });
       })() : null}
       {photo_pin && photo_pin.src && t >= (photo_pin.at ?? 0) ? (() => { // the house photo floating over the plot for the whole shot
@@ -977,7 +1014,7 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
       {site_tag && t >= (site_tag.at ?? 0) ? (() => { // the land listing tag riding the plot (SiteTag)
         const gap = (site_tag.hide || []).reduce((m: number, h: number[]) => Math.max(m, Math.min(lerp(t, h[0], h[0] + 0.3), 1 - lerp(t, h[1], h[1] + 0.35))), 0);
         const p = spring({frame: frame - (site_tag.at ?? 0) * fps, fps, config: {damping: 13, stiffness: 150, mass: 0.7}}) * (site_tag.until != null ? 1 - lerp(t, site_tag.until, site_tag.until + 0.3) : 1) * (1 - gap);
-        return p > 0.01 ? label(X(site.u), Y(site.v), p, <SiteTag title={site_tag.title} kicker={site_tag.kicker} icon={site_tag.icon} t={t} leader={site_tag.leader ?? 150} />, 'stag') : null;
+        return null; // drawn flat in the screen overlay below (tagGeom), so it keeps one size and stays inside the frame
       })() : null}
     </div>
     {legend && lots_at != null && lots.length ? (() => {
@@ -1015,6 +1052,81 @@ export const GeoMap: React.FC<P> = ({duration, levels = [], camera = [], site = 
     <AbsoluteFill style={{background: lux ? 'linear-gradient(180deg, rgba(150,175,205,1) 0%, rgba(120,150,185,0.75) 10%, rgba(60,80,110,0) 30%)'
       : 'linear-gradient(180deg, rgba(178,204,232,1) 0%, rgba(178,204,232,0.85) 12%, rgba(178,204,232,0) 34%)',
       opacity: interpolate(cam.tilt, [8, 40], [0, 1], CL), pointerEvents: 'none'}} />
+    {(() => { // ---- flat label overlay (land reel): the listing tag + the radar amenities
+      if (!site_tag && !(radar_at != null && radar_r && radar_pins)) return null;
+      const TS = 0.8, PS = 0.82, M = 34, capY = H * 0.70; // tag scale, amenity scale, side margin, the caption band starts here
+      const radarOn = (tt: number) => radar_top && radar_at != null && tt >= radar_at + 0.3 && (radar_until == null || tt < radar_until + 0.4);
+      const tagGeom = (c: any, tt: number) => {
+        const [sx, sy] = proj(c, site.u, site.v);
+        const tw = (92 + Math.max(String(site_tag.title).length * 26.5, String(site_tag.kicker || '').length * 13.5) + 66) * TS, th = 124 * TS;
+        const top = radarOn(tt) ? H * 0.15 + 100 : 120;
+        const lead = Math.max(70, Math.min(site_tag.leader ?? 230, sy - th - top));
+        const cx = Math.max(M + tw / 2, Math.min(W - M - tw / 2, sx));
+        return {sx, sy, cx, by: sy - lead, tw, th};
+      };
+      const out: React.ReactNode[] = [];
+      let lay: any[] = [];
+      if (radar_at != null && radar_r && radar_pins) {
+        // layout at the settled radar camera: greedy, in reveal order, against the tag, its stem, the title, the caption band and earlier labels
+        const tref = radar_at + 1.4, cr = camAt(camera.length ? camera : [{t: 0, u: site.u ?? 0.5, v: site.v ?? 0.5, z: 14}], tref);
+        const [rcx, rcy] = proj(cr, site.u, site.v);
+        const obst: number[][] = [];
+        if (site_tag) { const g = tagGeom(cr, tref); obst.push([g.cx - g.tw / 2, g.by - g.th, g.cx + g.tw / 2, g.by], [g.sx - 8, g.by, g.sx + 8, g.sy], [g.sx - 34, g.sy - 34, g.sx + 34, g.sy + 34]); }
+        const pinsRef = pois.filter((x: any) => radar_pins.includes(x.name)).map((poi: any) => {
+          const [px, py] = proj(cr, poi.u, poi.v);
+          const a = (Math.atan2(X(poi.u) - X(site.u), -(Y(poi.v) - Y(site.v))) * 180 / Math.PI + 360) % 360;
+          return {poi, px, py, nm: String(poi.label ?? poi.name), tr: radar_at + 0.8 + ((a - 120 + 360) % 360) / 150};
+        }).sort((m: any, n: any) => m.tr - n.tr);
+        pinsRef.forEach((it: any) => obst.push([it.px - 25 * PS, it.py - 66 * PS, it.px + 25 * PS, it.py + 10 * PS]));
+        const ov = (b: number[], o: number[]) => Math.max(0, Math.min(b[2], o[2]) - Math.max(b[0], o[0])) * Math.max(0, Math.min(b[3], o[3]) - Math.max(b[1], o[1]));
+        const top = radar_top ? H * 0.15 + 100 : 110;
+        lay = pinsRef.map((it: any) => {
+          const [pw, ph] = POI_PILL(it.nm, it.poi.kicker), away = it.px < rcx ? -1 : 1, rowH = (ph + 10) * PS;
+          const cands = [[away, 0], [-away, 0], [away, -rowH], [away, rowH], [-away, -rowH], [-away, rowH], [away, -2 * rowH], [-away, -2 * rowH], [away, 2 * rowH], [-away, 2 * rowH]];
+          let best: any = null;
+          cands.forEach(([sd, dy], ci) => {
+            const yc = it.py + (-44 * PS) + dy, x0 = sd > 0 ? it.px + 34 * PS : it.px - (34 + pw) * PS;
+            const b = [x0 - 6, yc - ph * PS / 2 - 5, x0 + pw * PS + 6, yc + ph * PS / 2 + 5];
+            let sc = obst.reduce((s, o) => s + ov(b, o), 0);
+            sc += Math.max(0, M - b[0]) * ph * 4 + Math.max(0, b[2] - (W - M)) * ph * 4 + Math.max(0, top - b[1]) * pw * 4 + Math.max(0, b[3] - capY) * pw * 4;
+            const raw = sc;
+            sc += ci * 40; // prefer the plain beside-the-pin spot
+            if (!best || sc < best.sc) best = {sc, raw, sd, dy: dy / PS, b};
+          });
+          const crowd = best.raw > 0.12 * pw * ph * PS * PS; // still sits on something: show it for its moment, then keep only the pin
+          if (!crowd) obst.push(best.b);
+          return {...it, side: best.sd, dy: best.dy, crowd};
+        });
+      }
+      if (site_tag && t >= (site_tag.at ?? 0)) {
+        const gap = (site_tag.hide || []).reduce((m: number, h: number[]) => Math.max(m, Math.min(lerp(t, h[0], h[0] + 0.3), 1 - lerp(t, h[1], h[1] + 0.35))), 0);
+        const p = spring({frame: frame - (site_tag.at ?? 0) * fps, fps, config: {damping: 13, stiffness: 150, mass: 0.7}}) * (site_tag.until != null ? 1 - lerp(t, site_tag.until, site_tag.until + 0.3) : 1) * (1 - gap);
+        const g = tagGeom(cam, t), on = g.sy > -200 && g.sy < H + 200 && g.sx > -200 && g.sx < W + 200;
+        if (p > 0.01 && on) {
+          const ls = Math.min(1, p * 1.3), ty = g.sy + (g.by - g.sy) * ls;
+          out.push(<svg key="stst" style={{position: 'absolute', left: 0, top: 0, overflow: 'visible', opacity: Math.min(1, p * 1.6)}} width={W} height={H}>
+            <defs><linearGradient id="stStem" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={RT.pinEdge} /><stop offset="1" stopColor="rgba(255,255,255,0.25)" /></linearGradient></defs>
+            <line x1={g.sx} y1={g.sy} x2={g.sx + (g.cx - g.sx) * ls} y2={ty} stroke="url(#stStem)" strokeWidth={3} />
+          </svg>);
+          out.push(<div key="stdot" style={{position: 'absolute', left: g.sx - 10, top: g.sy - 10, width: 20, height: 20, borderRadius: 99, background: RT.dot, opacity: Math.min(1, p * 1.6),
+            boxShadow: `0 0 0 ${6 + 5 * Math.abs(Math.sin(t * 3))}px ${RT.frameGlow}, 0 0 22px ${RT.dotGlow}`}} />);
+          out.push(<div key="sttag" style={{position: 'absolute', left: g.cx, top: ty, transform: `translate(-50%, -100%) scale(${TS})`, transformOrigin: '50% 100%'}}>
+            <SiteTag title={site_tag.title} kicker={site_tag.kicker} icon={site_tag.icon} t={t} p={p} bare /></div>);
+        }
+      }
+      if (lay.length) {
+        const rq = radar_until != null ? 1 - lerp(t, radar_until, radar_until + 0.4) : 1;
+        lay.forEach((it: any, i: number) => {
+          const p = spring({frame: frame - it.tr * fps, fps, config: {damping: 13, stiffness: 160, mass: 0.6}}) * rq;
+          if (p <= 0.01) return;
+          const q = it.crowd ? 1 - lerp(t, it.tr + 1.1, it.tr + 1.5, 0, 1, (x) => smooth(x)) : 1;
+          const [px, py] = proj(cam, it.poi.u, it.poi.v);
+          out.push(<div key={`rpt${i}`} style={{position: 'absolute', left: px, top: py, transform: `scale(${PS})`, transformOrigin: '0 0'}}>
+            <PoiTag name={it.nm} kicker={it.poi.kicker} icon={it.poi.glyph} side={it.side} dy={it.dy} p={p} q={q} t={t} /></div>);
+        });
+      }
+      return <AbsoluteFill style={{pointerEvents: 'none'}}>{out}</AbsoluteFill>;
+    })()}
     {radar_top && radar_at != null && radar_label ? (() => {
       const p = lerp(t, radar_at + 0.4, radar_at + 0.9) * (radar_until != null ? 1 - lerp(t, radar_until, radar_until + 0.4) : 1);
       return p > 0.01 ? <div style={{position: 'absolute', top: H * 0.15, left: 0, right: 0, display: 'flex', justifyContent: 'center', opacity: p, transform: `translateY(${(1 - p) * -24}px)`}}>

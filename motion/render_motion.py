@@ -156,7 +156,8 @@ def render(comp: str, props: dict, duration: float, width: int = 1080, height: i
                f"--frame={int(still * fps)}", "--image-format=png", "--log=error"]
     else:
         cmd = ([_npx(), "remotion", "render", entry, comp, str(target.resolve()), f"--props={pfile.resolve()}",
-                "--codec=h264", "--crf=16", "--image-format=jpeg", "--jpeg-quality=92", "--muted", "--log=error"] if codec == "h264" else
+                "--codec=h264", "--crf=16", "--image-format=jpeg", "--jpeg-quality=92", "--muted", "--log=error",
+                "--timeout=120000"] if codec == "h264" else  # satellite tiles
                [_npx(), "remotion", "render", entry, comp, str(target.resolve()), f"--props={pfile.resolve()}",
                "--codec=prores", "--prores-profile=4444", "--pixel-format=yuva444p10le", "--image-format=png",
                "--muted", "--log=error"])

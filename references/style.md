@@ -558,6 +558,7 @@ it. What we took, and how ours differs:
   No SpecSheet / house / sun / drive areas in land mode; `compare` still shows PriceCompare on the bookend.
 - Not taken: their fixed 3-line hook text over the whole video (our ReelCaption follows the voice instead), their
   "Skill Antigravity" branding. Test build: `Videos\Mo Bang BDS\thu_dat_nen` (Quy Nhơn, 12 × 20 m).
+**v5.1 — flat labels (01/12 feedback "nhãn lên bị che, không mượt"):** the listing tag and the radar amenities are drawn in a FLAT screen overlay at the projected ground point (GeoMap `proj`), not inside the tilted plane: one size at every zoom, never tilting, the tag clamped inside the frame (stem leans when it is clamped), and every amenity pill sits BESIDE its pin (left/right, a row up/down with an elbow line when the spot is taken), laid out once at the settled radar camera against the tag, its stem, the radar title and the caption band — so no label jumps sides or covers another. Never put a dense set of cards above their pins in the plane again.
 
 Make it ours, not the reel's: real km / minutes on every card, real photos of the places, the ward from OSM (label it
 "ranh phường theo OpenStreetMap" if the viewer could take it as a legal boundary), credits kept. Never fake a price: the
